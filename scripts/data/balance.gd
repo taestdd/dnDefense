@@ -9,6 +9,7 @@ const DEFAULT_PORT := 7777
 
 # ---------------------------------------------------------------- 코어와 골드
 const CORE_HP := 20
+const START_GOLD := 120          # 게임 시작 때 지급 (1라운드 지급과 합쳐 첫 준비 단계에 240)
 const ROUND_GOLD_BASE := 100     # 라운드 시작 지급: BASE + 라운드 × PER_ROUND
 const ROUND_GOLD_PER_ROUND := 20
 const PREP_SEC := 30.0           # 준비 단계
@@ -44,36 +45,38 @@ const BUILDING_PATH_WEIGHT := 40.0
 ## splash: 타격 시 주변 1칸 건물에도 (피해 × splash) 만큼 피해
 ## relocate_at: HP 비율이 이 값 아래로 떨어지면 땅속으로 사라졌다가 옆 입구에서 다시 나온다
 ## core_damage: -1 = 코어 도달 시 즉시 패배
+## mass: 몸 충돌 무게. 일꾼(WORKER.mass)보다 무거우면 몸으로 막고 있는 일꾼을 밀어낸다.
+##       가벼운 적도 여럿이 한꺼번에 닿아 밀면 힘이 합쳐진다 (좁은 틈에서는 1~2마리만 닿는다).
 const ENEMIES := {
 	"runner": {
-		"name": "러너", "hp": 40.0, "speed": 85.0, "radius": 7.0,
+		"mass": 1.0, "name": "러너", "hp": 40.0, "speed": 85.0, "radius": 7.0,
 		"building_damage": 5.0, "attack_interval": 1.0, "core_damage": 1, "gold": 1,
 		"color": Color(0.95, 0.35, 0.3),
 	},
 	"tanker": {
-		"name": "탱커", "hp": 250.0, "speed": 40.0, "radius": 11.0,
+		"mass": 6.0, "name": "탱커", "hp": 250.0, "speed": 40.0, "radius": 11.0,
 		"building_damage": 20.0, "attack_interval": 1.0, "core_damage": 1, "gold": 4,
 		"color": Color(0.6, 0.15, 0.15),
 	},
 	"ranged": {
-		"name": "원거리", "hp": 60.0, "speed": 60.0, "radius": 8.0,
+		"mass": 1.2, "name": "원거리", "hp": 60.0, "speed": 60.0, "radius": 8.0,
 		"building_damage": 8.0, "attack_interval": 1.0, "core_damage": 1, "gold": 2,
 		"attack_range": 3.0 * CELL_SIZE, "prefers_turrets": true,
 		"color": Color(1.0, 0.6, 0.2),
 	},
 	"ram": {
-		"name": "파성추", "hp": 1500.0, "speed": 35.0, "radius": 13.0, "boss": true,
+		"mass": 12.0, "name": "파성추", "hp": 1500.0, "speed": 35.0, "radius": 13.0, "boss": true,
 		"building_damage": 120.0, "attack_interval": 1.5, "core_damage": 5, "gold": 5,
 		"color": Color(0.55, 0.4, 0.25),
 	},
 	"giant": {
-		"name": "거인", "hp": 6000.0, "speed": 30.0, "radius": 16.0, "boss": true,
+		"mass": 30.0, "name": "거인", "hp": 6000.0, "speed": 30.0, "radius": 16.0, "boss": true,
 		"building_damage": 300.0, "attack_interval": 2.0, "core_damage": -1, "gold": 0,
 		"splash": 0.5, "relocate_at": 0.5, "relocate_sec": 3.0,
 		"color": Color(0.6, 0.3, 0.85),
 	},
 	"commander": {
-		"name": "군단장", "hp": 3500.0, "speed": 60.0, "radius": 14.0, "boss": true,
+		"mass": 15.0, "name": "군단장", "hp": 3500.0, "speed": 60.0, "radius": 14.0, "boss": true,
 		"building_damage": 40.0, "attack_interval": 1.0, "core_damage": -1, "gold": 0,
 		"summon_type": "runner", "summon_count": 8, "summon_every": 10.0,   # 소환 수도 인원 보정
 		"aura_range": 3.0 * CELL_SIZE, "aura_attack_speed": 0.3,          # 주변 적 공속 +30%
@@ -200,12 +203,19 @@ const DRONE := {"speed": 90.0, "repair_per_sec": 15.0, "radius": 6.0, "repair_ra
 
 # ---------------------------------------------------------------- 일꾼
 const WORKER := {
-	"name": "일꾼", "radius": 9.0, "speed": 110.0,
+	"name": "일꾼", "radius": 14.0, "speed": 110.0,
+	"mass": 4.0,                         # 러너(1)는 막고 탱커(6)·보스에게는 밀린다
 	"repair_per_sec": 20.0,              # 수리는 무료
 	"repair_range": 1.5 * CELL_SIZE,     # 건물 중심까지 이 거리 안이면 수리
 }
 const WORKERS_PER_PLAYER := 1
-const BUILD_REACH := 4.0 * CELL_SIZE    # 3인칭 조작: 캐릭터에서 이 거리 안의 칸에만 건설·수리 조준
+const BUILD_REACH := 4.0 * CELL_SIZE
+## 몸 충돌: 적의 충돌 반지름 상한. 거인처럼 큰 적도 한 칸 통로를 지나갈 수 있게 한다 (모습은 원래 크기)
+const MAX_BODY_RADIUS := 14.0
+## 몸 충돌 레이어
+const LAYER_TERRAIN := 1   # 바위, 벽·포탑
+const LAYER_WORKER := 2
+const LAYER_ENEMY := 4    # 3인칭 조작: 캐릭터에서 이 거리 안의 칸에만 건설·수리 조준
 
 # ---------------------------------------------------------------- 협동
 const SUPPORT_BUILD_COST_MULT := 1.5   # 팀원 구역에 지으면 비용 +50%
@@ -224,8 +234,44 @@ const PLAYER_COLORS := [
 
 # ---------------------------------------------------------------- 맵
 ## '#' 바위  '.' 바닥(건설 가능)  'S' 적 스폰(= 입구 하나)  'C' 코어  'E' 입구 칸(바닥, 안팎 경계)
-## 통로 4개는 서로 막혀 있어서, 적은 자기 입구(폭 3칸)를 뚫어야 코어에 간다.
-const MAP := [
+## 지금은 입구 하나(북쪽)만 쓴다. 적은 이 입구(폭 3칸)를 뚫어야 코어에 간다.
+## 입구 4개로 되돌리려면 MAP = MAP_FOUR_ENTRANCES 로 바꾼다.
+const MAP := MAP_ONE_ENTRANCE
+
+const MAP_ONE_ENTRANCE := [
+	"######################################",
+	"################..S..#################",
+	"################.....#################",
+	"################.....#################",
+	"################.....#################",
+	"################.....#################",
+	"#################EEE##################",
+	"##############..........##############",
+	"##############..........##############",
+	"##############....CC....##############",
+	"##############....CC....##############",
+	"##############..........##############",
+	"##############..........##############",
+	"######################################",
+	"######################################",
+	"######################################",
+	"######################################",
+	"######################################",
+	"######################################",
+	"######################################",
+]
+
+
+## 한국어 조사 선택: 받침이 있으면 a("이"), 없으면 b("가")
+static func josa(word: String, a: String, b: String) -> String:
+	if word.is_empty():
+		return word + b
+	var code := word.unicode_at(word.length() - 1)
+	var has_batchim := code >= 0xAC00 and code <= 0xD7A3 and (code - 0xAC00) % 28 != 0
+	return word + (a if has_batchim else b)
+
+## 원래 맵: 동서남북 통로 4개 (서로 막혀 있어서, 적은 자기 입구를 뚫어야 코어에 간다)
+const MAP_FOUR_ENTRANCES := [
 	"######################################",
 	"################..S..#################",
 	"################.....#################",
@@ -247,12 +293,3 @@ const MAP := [
 	"################..S..#################",
 	"######################################",
 ]
-
-
-## 한국어 조사 선택: 받침이 있으면 a("이"), 없으면 b("가")
-static func josa(word: String, a: String, b: String) -> String:
-	if word.is_empty():
-		return word + b
-	var code := word.unicode_at(word.length() - 1)
-	var has_batchim := code >= 0xAC00 and code <= 0xD7A3 and (code - 0xAC00) % 28 != 0
-	return word + (a if has_batchim else b)

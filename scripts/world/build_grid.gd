@@ -37,6 +37,7 @@ var _preview_paths: Array[PackedVector2Array] = []
 var _hover_cell := NO_CELL
 var _hover_ok := false
 var _hover_range := 0.0
+var _rock_body: StaticBody2D   # 몸 충돌: 바닥에 닿은 바위 칸마다 사각형 하나
 
 
 func _ready() -> void:
@@ -71,8 +72,46 @@ func _load_map(rows: Array) -> void:
 					_entrance_cells[cell] = true
 	assert(not spawns.is_empty() and not core_cells.is_empty(), "MAP에 S(스폰)와 C(코어)가 필요합니다")
 	goal = core_cells[0]
+	_rebuild_rock_body()
 	_compute_zones()
 	_refresh_preview()
+
+
+## 바닥에 닿은 바위만 충돌체로 만든다 (안쪽 바위는 닿을 일이 없다)
+func _rebuild_rock_body() -> void:
+	if _rock_body:
+		_rock_body.queue_free()
+	_rock_body = StaticBody2D.new()
+	_rock_body.name = "RockBody"
+	_rock_body.collision_layer = Balance.LAYER_TERRAIN
+	_rock_body.collision_mask = 0
+	var shape := RectangleShape2D.new()
+	shape.size = Vector2(CELL, CELL)
+	for cell in _rocks:
+		if _touches_floor(cell):
+			var cs := CollisionShape2D.new()
+			cs.shape = shape
+			cs.position = cell_to_pos(cell)
+			_rock_body.add_child(cs)
+	# 맵 바깥으로 밀려나가지 않게 테두리도 막는다
+	for side in [Rect2(-CELL, -CELL, (size.x + 2) * CELL, CELL), Rect2(-CELL, size.y * CELL, (size.x + 2) * CELL, CELL),
+			Rect2(-CELL, 0, CELL, size.y * CELL), Rect2(size.x * CELL, 0, CELL, size.y * CELL)]:
+		var edge := RectangleShape2D.new()
+		edge.size = side.size
+		var cs := CollisionShape2D.new()
+		cs.shape = edge
+		cs.position = side.get_center()
+		_rock_body.add_child(cs)
+	add_child(_rock_body)
+
+
+func _touches_floor(cell: Vector2i) -> bool:
+	for dx in [-1, 0, 1]:
+		for dy in [-1, 0, 1]:
+			var n: Vector2i = cell + Vector2i(dx, dy)
+			if _enemy_astar.is_in_boundsv(n) and not _rocks.has(n):
+				return true
+	return false
 
 
 ## 1) 스폰마다 통로를 채운다 (입구 칸에서 멈춤) → 통로 + 입구 칸이 그 입구 구역
@@ -118,11 +157,6 @@ func rock_cells() -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
 	cells.assign(_rocks.keys())
 	return cells
-
-
-## 일꾼이 걸어 들어갈 수 있는 칸 (바위·막는 건물·맵 밖이 아님)
-func is_walkable(cell: Vector2i) -> bool:
-	return _unit_astar.is_in_boundsv(cell) and not _unit_astar.is_point_solid(cell)
 
 
 func is_inner(cell: Vector2i) -> bool:
@@ -249,6 +283,7 @@ func open_cell(cell: Vector2i, index: int) -> void:
 	zone_of[cell] = index
 	_enemy_astar.set_point_solid(cell, false)
 	_unit_astar.set_point_solid(cell, false)
+	_rebuild_rock_body()
 	_changed()
 
 

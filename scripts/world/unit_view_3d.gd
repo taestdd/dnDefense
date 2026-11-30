@@ -3,7 +3,8 @@ extends Node3D
 ## 일꾼·드론 하나의 3D 모습. 2D Unit 의 위치·방향·수리 이펙트를 매 프레임 따라간다.
 ## 모델은 +X 를 앞으로 만든다 (2D facing 각도 f → rotation.y = -f).
 
-const HAND_HEIGHT := 0.55
+const WORKER_SCALE := 1.5     # 몸 충돌 반지름(14px ≈ 0.44칸)에 맞춘 크기
+const HAND_HEIGHT := 0.55 * WORKER_SCALE
 const DRONE_HEIGHT := 1.3
 
 var unit: Unit
@@ -22,6 +23,7 @@ func setup(u: Unit) -> void:
 		_build_drone(color)
 	else:
 		_build_worker(color, u)
+		_body.scale = Vector3.ONE * WORKER_SCALE
 	_build_beam()
 	position = _target_pos()
 	rotation.y = -u.facing
@@ -67,8 +69,8 @@ func _build_worker(color: Color, u: Unit) -> void:
 	# 발밑 고리: 내 캐릭터는 밝게, 팀원은 은은하게
 	var ring := MeshInstance3D.new()
 	var torus := TorusMesh.new()
-	torus.inner_radius = 0.3
-	torus.outer_radius = 0.36
+	torus.inner_radius = 0.46
+	torus.outer_radius = 0.54
 	ring.mesh = torus
 	var ring_mat := StandardMaterial3D.new()
 	ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -91,7 +93,7 @@ func _build_worker(color: Color, u: Unit) -> void:
 		label.font_size = 28
 		label.outline_size = 8
 		label.modulate = color.lightened(0.3)
-		label.position.y = 1.4
+		label.position.y = 1.4 * WORKER_SCALE
 		add_child(label)
 
 

@@ -19,7 +19,7 @@ properties/4/path = NodePath(".:kind")
 properties/4/spawn = true
 properties/4/replication_mode = 0
 
-[node name="Unit" type="Node2D"]
+[node name="Unit" type="RigidBody2D"]
 script = ExtResource("1_unit")
 
 [node name="Sync" type="MultiplayerSynchronizer" parent="."]

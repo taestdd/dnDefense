@@ -63,7 +63,7 @@ func start_new_game(peer_ids: Array) -> void:
 	enemy_mult = 1.0
 	gold = {}
 	for id in peer_ids:
-		gold[id] = 0
+		gold[id] = Balance.START_GOLD
 	broadcast()
 
 

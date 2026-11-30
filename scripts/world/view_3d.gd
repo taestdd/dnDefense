@@ -20,7 +20,7 @@ const OVERLAY_HEIGHT := 0.02
 const OVERLAY_SCALE := 2          # 2D 오버레이 해상도 배율 (선명도)
 
 const CAM_FOV := 55.0
-const CAM_PIVOT_HEIGHT := 1.0     # 캐릭터 머리 근처를 바라본다
+const CAM_PIVOT_HEIGHT := 1.3     # 캐릭터 머리 근처를 바라본다
 const CAM_SHOULDER := 0.6         # 어깨 너머 시점: 오른쪽으로 비켜서 조준점이 캐릭터에 가리지 않게
 const CAM_DIST := 6.0
 const CAM_MIN_DIST := 3.0

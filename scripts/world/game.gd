@@ -17,6 +17,7 @@ signal entrance_status_changed(statuses: Array[int])
 enum EntranceStatus { OPEN, SECURE, ATTACKED, DANGER, BREACHED }
 
 const FORMATION_SPACING := 20.0
+const SHARED_ZONE_COLOR := Color(0.85, 0.85, 0.8)
 
 @export var unit_scene: PackedScene
 
@@ -70,7 +71,8 @@ func start() -> void:
 		_waves.begin_game()
 
 
-## 입구 4개를 참가자에게 번갈아 배정한다. 혼자면 4개 모두 내 담당.
+## 입구를 참가자에게 번갈아 배정한다. 혼자면 모두 내 담당.
+## 입구가 하나뿐이면 공동 구역: 모두의 구역이라 누가 지어도 지원 비용(+50%)이 없다.
 func _assign_entrances() -> void:
 	var peers := _sorted_peers()
 	entrance_owner.clear()
@@ -78,8 +80,32 @@ func _assign_entrances() -> void:
 		entrance_owner.append(peers[i % peers.size()])
 	var colors: Array[Color] = []
 	for peer in entrance_owner:
-		colors.append(player_color(peer))
+		colors.append(SHARED_ZONE_COLOR if is_shared_zone() else player_color(peer))
 	grid.set_zone_colors(colors)
+
+
+## 입구가 하나뿐이라 모두가 함께 지키는 공동 구역인지
+func is_shared_zone() -> bool:
+	return grid.spawns.size() == 1
+
+
+## peer 가 i 번 입구의 담당인지 (공동 구역이면 모두 담당)
+func owns_entrance(i: int, peer: int) -> bool:
+	return is_shared_zone() or (i < entrance_owner.size() and entrance_owner[i] == peer)
+
+
+## 입구 담당자 이름 (공동 구역이면 "공동")
+func entrance_owner_name(i: int) -> String:
+	if is_shared_zone():
+		return "공동"
+	return player_name(entrance_owner[i]) if i < entrance_owner.size() else ""
+
+
+## 입구 라벨 색 (공동 구역이면 중립색)
+func entrance_color(i: int) -> Color:
+	if is_shared_zone() or i >= entrance_owner.size():
+		return SHARED_ZONE_COLOR
+	return player_color(entrance_owner[i])
 
 
 func player_color(peer: int) -> Color:
@@ -97,7 +123,7 @@ func build_cost(cell: Vector2i, type_id: String, peer: int) -> int:
 	if type_id == "wall":
 		cost *= maxf(0.0, 1.0 - Upgrades.mod(peer, "wall_cost"))
 	var z := grid.zone(cell)
-	if z >= 0 and z < entrance_owner.size() and entrance_owner[z] != peer and not Upgrades.flag(peer, "expedition"):
+	if z >= 0 and not owns_entrance(z, peer) and not Upgrades.flag(peer, "expedition"):
 		cost *= Balance.SUPPORT_BUILD_COST_MULT
 	return ceili(cost)
 
@@ -109,10 +135,12 @@ func can_mount(cell: Vector2i, type_id: String, peer: int) -> bool:
 		and Upgrades.flag(peer, "wall_turret"))
 
 
-## 그 칸 구역의 담당자 (구역 밖이면 -1)
+## 그 칸 구역의 담당자 (구역 밖이면 -1, 공동 구역이면 0 — 플레이 로그에서 지원 건설로 세지 않는다)
 func zone_owner(cell: Vector2i) -> int:
 	var z := grid.zone(cell)
-	return entrance_owner[z] if z >= 0 and z < entrance_owner.size() else -1
+	if z < 0 or z >= entrance_owner.size():
+		return -1
+	return 0 if is_shared_zone() else entrance_owner[z]
 
 
 func _sorted_peers() -> Array:
@@ -244,12 +272,11 @@ func _draw_overlay() -> void:
 	var font := ThemeDB.fallback_font
 	for i in mini(grid.spawns.size(), entrance_owner.size()):
 		var p := grid.cell_to_pos(grid.spawns[i])
-		var color_idx: int = Net.players.get(entrance_owner[i], {}).get("color", 0)
 		var label := "%s 입구" % grid.entrance_name(i)
 		if i < _status.size() and _status[i] >= EntranceStatus.DANGER:
 			label += " ⚠" if Time.get_ticks_msec() % 600 < 300 else ""
 		var offset := Vector2(-20, -14) if p.y > grid.core_center().y or absf(p.x - grid.core_center().x) > 100.0 else Vector2(-20, 30)
-		_overlay.draw_string(font, p + offset, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Balance.PLAYER_COLORS[color_idx])
+		_overlay.draw_string(font, p + offset, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, entrance_color(i))
 	for b in _blasts:
 		var a: float = b["time"] / 0.4
 		_overlay.draw_circle(b["pos"], b["radius"], Color(1.0, 0.6, 0.2, 0.35 * a))
@@ -291,7 +318,7 @@ func _update_entrance_status() -> void:
 		var prev: int = _status[i] if i < _status.size() else EntranceStatus.OPEN
 		if statuses[i] > prev and statuses[i] >= EntranceStatus.DANGER and now - _alert_cooldown[i] >= Balance.ALERT_COOLDOWN_SEC:
 			_alert_cooldown[i] = now
-			var who := player_name(entrance_owner[i]) if i < entrance_owner.size() else ""
+			var who := entrance_owner_name(i)
 			var what := "뚫렸습니다!" if statuses[i] == EntranceStatus.BREACHED else "벽이 무너지기 직전!"
 			GameState.announced.emit("%s 입구(%s) %s" % [grid.entrance_name(i), who, what])
 	if statuses != _status:
@@ -355,7 +382,7 @@ func on_wave_cleared() -> void:
 			continue
 		var held := true
 		for i in entrance_owner.size():
-			if entrance_owner[i] == peer and _round_breached.has(i):
+			if owns_entrance(i, peer) and _round_breached.has(i):
 				held = false
 		if held:
 			GameState.add_gold_all(Balance.TOGETHER_GOLD)
@@ -371,7 +398,7 @@ func collapse_random_entrance() -> void:
 		var cell := grid.collapse_candidate(i)
 		if cell != BuildGrid.NO_CELL:
 			_apply_collapse.rpc(cell, i)
-			GameState.announce("%s 입구 붕괴! 폭이 넓어졌습니다 (%s 담당)" % [grid.entrance_name(i), player_name(entrance_owner[i])])
+			GameState.announce("%s 입구 붕괴! 폭이 넓어졌습니다 (%s 담당)" % [grid.entrance_name(i), entrance_owner_name(i)])
 			return
 
 

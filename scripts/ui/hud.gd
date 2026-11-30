@@ -179,9 +179,8 @@ func set_entrance_status(statuses: Array[int]) -> void:
 		return
 	for i in _status_rows.size():
 		var st: int = statuses[i] if i < statuses.size() else 0
-		var owner_peer: int = _world.entrance_owner[i] if i < _world.entrance_owner.size() else 1
 		var row := _status_rows[i]
-		row.text = "%s  %-6s  %s" % [_world.grid.entrance_name(i), _world.player_name(owner_peer), STATUS_TEXT[st]]
+		row.text = "%s  %-6s  %s" % [_world.grid.entrance_name(i), _world.entrance_owner_name(i), STATUS_TEXT[st]]
 		row.add_theme_color_override("font_color", STATUS_COLOR[st])
 
 

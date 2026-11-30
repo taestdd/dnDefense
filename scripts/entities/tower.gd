@@ -44,6 +44,21 @@ func setup(grid: BuildGrid, p_type: String, p_owner: int, p_cell: Vector2i) -> v
 	data = Balance.TOWERS[p_type]
 	max_hp = _computed_max_hp()
 	hp = max_hp
+	if blocks():
+		_add_body()
+
+
+## 몸 충돌: 막는 건물은 칸 전체를 차지하는 단단한 몸체 (부서지면 노드와 함께 사라진다)
+func _add_body() -> void:
+	var body := StaticBody2D.new()
+	body.collision_layer = Balance.LAYER_TERRAIN
+	body.collision_mask = 0
+	var shape := RectangleShape2D.new()
+	shape.size = Vector2(Balance.CELL_SIZE, Balance.CELL_SIZE)
+	var cs := CollisionShape2D.new()
+	cs.shape = shape
+	body.add_child(cs)
+	add_child(body)
 
 
 func blocks() -> bool:

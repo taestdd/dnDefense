@@ -1,5 +1,5 @@
 class_name Enemy
-extends Node2D
+extends BodyAgent
 ## 적 유닛. 이동·공격·피격 로직은 서버에서만 돈다.
 ## 위치·체력·종류·땅속 상태는 enemy.tscn 의 MultiplayerSynchronizer 가 클라이언트로 복제한다.
 ## 모습은 EnemyView3D 가 3D로 그린다 (공격 이펙트는 attack_fx_* 를 읽는다).
@@ -11,6 +11,8 @@ extends Node2D
 ##            summon(주기적으로 졸개 소환), aura(주변 적 공속 증가)
 ## 상태 이상: 함정(이속 감소), 냉각탄(이속·공속 감소)
 ## 어픽스: GameState.affixes 에 따라 분노/신속/분열/장갑/도약/방해/떼거리/재생
+## 몸 충돌(BodyAgent): 적끼리, 일꾼과 부딪히고 무게(mass)만큼 밀친다. 일꾼이 몸으로 막고 있으면
+##   공격하지 않고 밀고 들어온다 — 일꾼보다 무겁거나 여럿이 함께 밀면 밀려난다.
 
 var type_id := "runner"
 var hp := 40.0
@@ -21,6 +23,9 @@ var burrowed := false:   # 땅속 이동 중 (보스 기믹)
 		visible = not value
 
 var entrance := 0      # 서버 전용: 나온 입구 번호
+
+const ARRIVE_DIST := 4.0
+const OFF_PATH_DIST := 1.5 * Balance.CELL_SIZE   # 이보다 멀리 밀려나면 경로를 다시 찾는다
 
 var _grid: BuildGrid
 var _spawner: WaveSpawner
@@ -54,6 +59,13 @@ func setup(grid: BuildGrid, spawner: WaveSpawner, p_type: String, p_entrance: in
 	max_hp = maxf(1.0, data()["hp"] * hp_ratio)
 	hp = max_hp
 	_summon_timer = data().get("summon_every", 0.0)
+	setup_body(body_radius(), data()["mass"], Balance.LAYER_ENEMY,
+		Balance.LAYER_TERRAIN | Balance.LAYER_WORKER | Balance.LAYER_ENEMY)
+
+
+## 충돌 반지름 (큰 적도 한 칸 통로를 지나가도록 상한을 둔다)
+func body_radius() -> float:
+	return minf(float(data()["radius"]), Balance.MAX_BODY_RADIUS)
 
 
 func _ready() -> void:
@@ -89,7 +101,10 @@ func chill(ratio: float, seconds: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not multiplayer.is_server() or _dead or not GameState.running:
+	if not multiplayer.is_server() or _dead:
+		return
+	if not GameState.running:
+		steer(Vector2.ZERO)
 		return
 	var d := data()
 
@@ -97,7 +112,8 @@ func _physics_process(delta: float) -> void:
 	if _relocate_timer > 0.0:
 		_relocate_timer -= delta
 		if _relocate_timer <= 0.0:
-			position = _grid.cell_to_pos(_grid.spawns[entrance])
+			teleport(_grid.cell_to_pos(_grid.spawns[entrance]))
+			set_ghost(false)
 			burrowed = false
 			_repath()
 		return
@@ -132,10 +148,18 @@ func _physics_process(delta: float) -> void:
 
 	if _index >= _path.size():
 		_repath()
+		steer(Vector2.ZERO)
 		return
+	# 일꾼·다른 적에게 밀려 길에서 멀어지면 지금 자리에서 다시 찾는다
+	if position.distance_to(_path[_index]) > OFF_PATH_DIST:
+		_repath()
+		if _path.is_empty():
+			steer(Vector2.ZERO)
+			return
 
 	var target_building := _pick_attack_target(cur)
 	if target_building:
+		steer(Vector2.ZERO)
 		if _try_leap(target_building):
 			return
 		if _attack_cd <= 0.0:
@@ -144,9 +168,10 @@ func _physics_process(delta: float) -> void:
 		return
 
 	var target := _path[_index]
-	position = position.move_toward(target, _speed() * delta)
-	if position.distance_to(target) < 0.5:
+	var to := target - position
+	if to.length() < ARRIVE_DIST:
 		_index += 1
+	steer(to.normalized() * minf(_speed(), to.length() / delta) if to.length() > 0.01 else Vector2.ZERO)
 
 
 func _speed() -> float:
@@ -184,7 +209,11 @@ func _pick_attack_target(cur: Vector2i) -> Tower:
 	if attack_range <= 0.0:
 		# 근접: 다음 칸이 벽/포탑이면 그걸 때린다
 		var next_cell := _grid.pos_to_cell(_path[_index])
-		return _grid.blocker_at(next_cell) if next_cell != cur else null
+		var blocker := _grid.blocker_at(next_cell) if next_cell != cur else null
+		# 밀려나 있으면 벽에 붙을 때까지 다가간다 (멀리서 때리지 않게)
+		if blocker and position.distance_to(blocker.position) > Balance.CELL_SIZE * 0.5 + body_radius() + 6.0:
+			return null
+		return blocker
 
 	if d.get("prefers_turrets", false):
 		var best: Tower = null
@@ -218,7 +247,7 @@ func _try_leap(blocker: Tower) -> bool:
 			found = true
 			continue
 		if found and not _grid.blocker_at(c):
-			position = _path[i]
+			teleport(_path[i])
 			_index = i
 			_shot_fx.rpc(blocker.position)
 			return true
@@ -295,6 +324,7 @@ func _start_relocate() -> void:
 	entrance = _grid.next_entrance(entrance)
 	_relocate_timer = data().get("relocate_sec", 3.0)
 	burrowed = true
+	set_ghost(true)
 	GameState.announce("%s 땅속으로 사라졌다! %s 입구로 이동 중" % [Balance.josa(data()["name"], "이", "가"), _grid.entrance_name(entrance)])
 
 

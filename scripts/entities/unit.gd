@@ -1,13 +1,16 @@
 class_name Unit
-extends Node2D
+extends BodyAgent
 ## 일꾼. 플레이어가 3인칭으로 직접 조종하며, 싸우지 않고 건물을 수리한다 (무료, 초당 HP 20).
 ## kind == "drone" 이면 카드 "수리 드론": 조종할 수 없고, 주인의 가장 약한 건물로 날아가 자동 수리한다.
 ## 이동 입력(drive)과 수리 명령은 서버가 받아 실행하고, 위치·방향·수리 이펙트는 unit.tscn 의
 ## MultiplayerSynchronizer 가 복제한다. 모습은 WorldView3D 가 3D로 그린다.
+## 몸 충돌(BodyAgent): 일꾼은 몸으로 길을 막을 수 있다. 다치지는 않지만 더 무거운 적에게는 밀려난다.
+## 드론은 지형과 몸을 무시하고 날아다닌다.
 
 enum Order { IDLE, MOVE, REPAIR }
 
 const DRIVE_TIMEOUT := 0.3
+const ARRIVE_DIST := 4.0
 
 # 스폰 시 1회 복제
 var owner_peer := 1
@@ -32,10 +35,17 @@ func setup(grid: BuildGrid, p_owner: int, pos: Vector2, p_kind: String = "worker
 	owner_peer = p_owner
 	position = pos
 	kind = p_kind
+	if p_kind == "drone":
+		setup_body(Balance.DRONE["radius"], 1.0, 0, 0)
+	else:
+		setup_body(Balance.WORKER["radius"], Balance.WORKER["mass"], Balance.LAYER_WORKER,
+			Balance.LAYER_TERRAIN | Balance.LAYER_WORKER | Balance.LAYER_ENEMY)
 
 
 func _ready() -> void:
 	add_to_group("units")
+	if is_drone():
+		set_ghost(true)
 
 
 func is_mine() -> bool:
@@ -96,19 +106,22 @@ func _set_path(target: Vector2) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if not multiplayer.is_server() or not GameState.running:
+	if not multiplayer.is_server():
+		return
+	if not GameState.running:
+		hold()
 		return
 	if is_drone():
 		_drone_process(delta)
 		return
 	var fx := Vector2.ZERO
+	var speed: float = Balance.WORKER["speed"] * (1.0 + Upgrades.mod(owner_peer, "worker_speed"))
 
 	_drive_age += delta
 	if _drive_age > DRIVE_TIMEOUT:
 		_drive = Vector2.ZERO
 	if _drive != Vector2.ZERO:
-		var speed: float = Balance.WORKER["speed"] * (1.0 + Upgrades.mod(owner_peer, "worker_speed"))
-		_move_with_collision(_drive * speed * delta)
+		steer(_drive * speed)
 		facing = _drive.angle()
 		if repair_fx != Vector2.ZERO:
 			repair_fx = Vector2.ZERO
@@ -130,42 +143,25 @@ func _physics_process(delta: float) -> void:
 		elif _index >= _path.size():
 			command_stop()       # 닿을 수 없는 곳
 
+	var vel := Vector2.ZERO
 	if _index < _path.size():
 		var target := _path[_index]
-		if position.distance_to(target) > 0.5:
-			facing = position.angle_to_point(target)
-		var speed: float = Balance.WORKER["speed"] * (1.0 + Upgrades.mod(owner_peer, "worker_speed"))
-		position = position.move_toward(target, speed * delta)
-		if position.distance_to(target) < 0.5:
+		var to := target - position
+		if to.length() < ARRIVE_DIST:
 			_index += 1
+		else:
+			facing = to.angle()
+			# 마지막 점에 가까우면 감속해서 지나치지 않게
+			vel = to.normalized() * minf(speed, to.length() / delta)
 	elif _order == Order.MOVE:
 		_order = Order.IDLE
+	if vel == Vector2.ZERO:
+		hold()   # 서 있으면 몸으로 버틴다
+	else:
+		steer(vel)
 
 	if repair_fx != fx:
 		repair_fx = fx
-
-
-## 바위·막는 건물에 부딪히면 그 축으로는 멈춘다 (벽을 따라 미끄러진다).
-func _move_with_collision(step: Vector2) -> void:
-	var p := position
-	p.x += step.x
-	if not _fits(p):
-		p.x = position.x
-	p.y += step.y
-	if not _fits(p):
-		p.y = position.y
-	position = p
-
-
-## 몸(반지름 r 정사각형)의 네 귀퉁이가 모두 걸을 수 있는 칸에 있는지.
-## 이미 겹쳐 있던 칸은 봐준다 (발밑에 벽이 지어져 갇히지 않게).
-func _fits(p: Vector2) -> bool:
-	var r: float = Balance.WORKER["radius"]
-	for corner in [Vector2(-r, -r), Vector2(r, -r), Vector2(-r, r), Vector2(r, r)]:
-		var cell := _grid.pos_to_cell(p + corner)
-		if not _grid.is_walkable(cell) and cell != _grid.pos_to_cell(position + corner):
-			return false
-	return true
 
 
 ## 드론: 주인의 건물 중 HP 비율이 가장 낮은 것으로 곧장 날아가 수리한다 (지형 무시).
