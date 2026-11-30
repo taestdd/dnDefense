@@ -220,13 +220,27 @@ func _process(delta: float) -> void:
 	if _selected != "":
 		hint = "좌클릭: 조준한 칸에 건설 (Shift 연속) · 우클릭/ESC: 취소 · 입구를 완전히 막아도 됩니다"
 	else:
-		hint = "WASD: 이동 · 마우스: 시점 · E: 통나무 들기/놓기 · 건물 조준 후 좌클릭/F: 수리 · Alt/ESC: 커서"
+		hint = "WASD: 이동 · 마우스: 시점 · %s건물 조준 후 좌클릭/F: 수리 · Alt/ESC: 커서" % _log_hint()
 	_help.text = "  ".join(parts) + "\n" + hint
 
 	var names: PackedStringArray = []
 	for id in Net.players:
 		names.append(Net.players[id]["name"])
 	_players.text = ", ".join(names)
+
+
+## 통나무 안내: 들고 있으면 "놓기", 손 닿는 곳에 있으면 "들기", 아니면 없음
+func _log_hint() -> String:
+	if _world == null:
+		return ""
+	var me := _world.my_worker()
+	if me == null:
+		return ""
+	if _world.log_held_by(me.owner_peer):
+		return "[E] 통나무 내려놓기 (느리게 움직임) · "
+	if _world.grabbable_log(me):
+		return "[E] 통나무 들기 · "
+	return ""
 
 
 func _refresh_build() -> void:

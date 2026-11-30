@@ -11,6 +11,7 @@ var unit: Unit
 var _body: Node3D        # 걸을 때 통통 튀는 부분
 var _beam: MeshInstance3D
 var _walk_phase := 0.0
+var _wrench: Node3D      # 통나무를 들면 숨긴다 (두 손으로 든다)
 
 
 func setup(u: Unit) -> void:
@@ -65,6 +66,7 @@ func _build_worker(color: Color, u: Unit) -> void:
 	(wrench.mesh as BoxMesh).size = Vector3(0.32, 0.05, 0.05)
 	wrench.position = Vector3(0.22, HAND_HEIGHT, 0.2)
 	_body.add_child(wrench)
+	_wrench = wrench
 
 	# 발밑 고리: 내 캐릭터는 밝게, 팀원은 은은하게
 	var ring := MeshInstance3D.new()
@@ -157,6 +159,10 @@ func follow(delta: float) -> void:
 		_body.position.y = absf(sin(_walk_phase)) * 0.06
 	else:
 		_body.position.y = move_toward(_body.position.y, 0.0, delta)
+
+	if _wrench:
+		var world := Upgrades.world as GameWorld
+		_wrench.visible = world == null or world.log_held_by(unit.owner_peer) == null
 
 	_beam.visible = unit.repair_fx != Vector2.ZERO
 	if _beam.visible:

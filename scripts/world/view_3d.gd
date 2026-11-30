@@ -542,6 +542,11 @@ func _sync_towers(delta: float) -> void:
 # ---------------------------------------------------------------- 통나무
 
 func _sync_logs(delta: float) -> void:
+	# E 로 들 수 있는 통나무를 강조한다 (내가 이미 들고 있으면 없음)
+	var me := world.my_worker()
+	var target: LogProp = null
+	if me and world.log_held_by(me.owner_peer) == null:
+		target = world.grabbable_log(me)
 	for p in world.logs():
 		if not _log_views.has(p):
 			var lv := LogView3D.new()
@@ -553,4 +558,5 @@ func _sync_logs(delta: float) -> void:
 			_log_views[p].queue_free()
 			_log_views.erase(p)
 		else:
+			_log_views[p].set_highlight(p == target)
 			_log_views[p].follow(delta)

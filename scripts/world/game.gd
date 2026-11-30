@@ -542,6 +542,16 @@ func request_grab() -> void:
 	if worker.carrying:
 		worker.carrying.release()
 		return
+	var best := grabbable_log(worker)
+	if best:
+		best.grab(worker)
+
+
+## E 를 누르면 들 통나무: 아무도 안 든 것 중 가장 가까운 것 (grab_dist 안).
+## 서버 판정과 화면 표시(강조·안내 문구)가 같은 함수를 쓴다.
+func grabbable_log(worker: Unit) -> LogProp:
+	if worker == null:
+		return null
 	var best: LogProp = null
 	var best_d: float = Balance.LOG["grab_dist"]
 	for prop in logs():
@@ -549,8 +559,15 @@ func request_grab() -> void:
 		if not prop.is_held() and d <= best_d:
 			best_d = d
 			best = prop
-	if best:
-		best.grab(worker)
+	return best
+
+
+## 이 플레이어가 들고 있는 통나무 (모든 피어에서 복제된 held_by 로 판단)
+func log_held_by(peer: int) -> LogProp:
+	for prop in logs():
+		if prop.held_by == peer:
+			return prop
+	return null
 
 
 ## 일꾼 명령. 보낸 사람이 소유한 일꾼에만 적용한다.

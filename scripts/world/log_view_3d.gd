@@ -7,6 +7,8 @@ const CARRY_HEIGHT := 0.75
 
 var prop: LogProp
 var _height := GROUND_HEIGHT
+var _bark: StandardMaterial3D
+var _highlight := false
 
 
 func setup(p: LogProp) -> void:
@@ -16,6 +18,8 @@ func setup(p: LogProp) -> void:
 	var bark := StandardMaterial3D.new()
 	bark.albedo_color = Color(0.42, 0.28, 0.16)
 	bark.roughness = 1.0
+	bark.emission = Color(1.0, 0.85, 0.4)
+	_bark = bark
 	var trunk := CylinderMesh.new()
 	trunk.top_radius = radius
 	trunk.bottom_radius = radius * 1.08
@@ -58,6 +62,15 @@ func setup(p: LogProp) -> void:
 func _snap() -> void:
 	position = WorldView3D.to_3d(prop.position, _height)
 	rotation.y = -prop.rotation
+
+
+## E 로 들 수 있는 통나무면 은은하게 빛나게 한다 (내 화면에서만)
+func set_highlight(on: bool) -> void:
+	if on == _highlight:
+		return
+	_highlight = on
+	_bark.emission_enabled = on
+	_bark.emission_energy_multiplier = 0.35
 
 
 func follow(delta: float) -> void:

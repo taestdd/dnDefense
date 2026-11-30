@@ -209,7 +209,7 @@ const WORKER := {
 	"repair_range": 1.5 * CELL_SIZE,     # 건물 중심까지 이 거리 안이면 수리
 }
 const WORKERS_PER_PLAYER := 1
-const BUILD_REACH := 4.0 * CELL_SIZE
+const BUILD_REACH := 4.0 * CELL_SIZE   # 3인칭 조작: 캐릭터에서 이 거리 안의 칸에만 건설·수리 조준
 ## 몸 충돌: 적의 충돌 반지름 상한. 거인처럼 큰 적도 한 칸 통로를 지나갈 수 있게 한다 (모습은 원래 크기)
 const MAX_BODY_RADIUS := 14.0
 ## 몸 충돌 레이어
@@ -230,13 +230,15 @@ const LOG := {
 	"grab_dist": 1.5 * CELL_SIZE,   # 이 거리 안의 통나무를 들 수 있다
 	"slip_dist": 1.0 * CELL_SIZE,   # 손에서 이만큼 밀려나면 놓친다
 	"ground_damp": 8.0,        # 바닥에 놓인 통나무의 마찰 (클수록 잘 안 밀림)
+	"carry_speed_mult": 0.75,  # 들고 있으면 일꾼 이동 속도 × 이 값
+	"carry_turn_speed": 4.0,   # 들고 있을 때 몸을 돌리는 속도 (rad/s). 시점을 확 돌려도 통나무는 천천히 따라 돈다
 }
 ## 게임 시작 때 놓이는 통나무: [중심 칸 좌표(소수), 각도(라디안)]
 const LOG_SPAWNS := [
 	[Vector2(16.0, 11.5), 0.0],
 	[Vector2(21.5, 11.5), 0.0],
 	[Vector2(18.5, 7.6), 0.0],
-]    # 3인칭 조작: 캐릭터에서 이 거리 안의 칸에만 건설·수리 조준
+]
 
 # ---------------------------------------------------------------- 협동
 const SUPPORT_BUILD_COST_MULT := 1.5   # 팀원 구역에 지으면 비용 +50%

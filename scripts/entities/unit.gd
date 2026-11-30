@@ -68,7 +68,14 @@ func _repair_rate(base: float, target: Tower) -> float:
 
 # ---------------------------------------------------------------- 서버 전용
 
+## 수리·이동 명령은 경로를 따라 몸을 돌리므로 통나무가 휘둘린다. 손을 써야 하니 먼저 내려놓는다.
+func _drop_carried() -> void:
+	if carrying:
+		carrying.release()
+
+
 func command_move(target: Vector2) -> void:
+	_drop_carried()
 	_logged_repair = null
 	_order = Order.MOVE
 	_repair_target = null
@@ -76,6 +83,7 @@ func command_move(target: Vector2) -> void:
 
 
 func command_repair(tower: Tower) -> void:
+	_drop_carried()
 	_logged_repair = null
 	_order = Order.REPAIR
 	_repair_target = tower
@@ -112,8 +120,7 @@ func _physics_process(delta: float) -> void:
 	if not multiplayer.is_server():
 		return
 	if not GameState.running:
-		if carrying:
-			carrying.release()
+		_drop_carried()
 		hold()
 		return
 	if is_drone():
@@ -125,9 +132,11 @@ func _physics_process(delta: float) -> void:
 	_drive_age += delta
 	if _drive_age > DRIVE_TIMEOUT:
 		_drive = Vector2.ZERO
-	# 통나무를 들고 있으면 카메라 방향을 본다 (뒷걸음질해도 통나무는 앞에)
+	# 통나무를 들고 있으면 카메라 방향을 보고, 무거워서 느려진다 (뒷걸음질해도 통나무는 앞에)
+	# 몸은 한 번에 돌지 않는다: 시점을 확 돌리면 손 위치가 순간이동해 바로 놓치기 때문
 	if carrying:
-		facing = _face
+		facing = rotate_toward(facing, _face, float(Balance.LOG["carry_turn_speed"]) * delta)
+		speed *= Balance.LOG["carry_speed_mult"]
 	if _drive != Vector2.ZERO:
 		steer(_drive * speed)
 		if not carrying:
