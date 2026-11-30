@@ -56,6 +56,8 @@ var _time := 0.0
 var _unit_views: Dictionary = {}  # Unit -> UnitView3D
 var _enemy_views: Dictionary = {} # Enemy -> EnemyView3D
 var _tower_views: Dictionary = {} # Tower -> TowerView3D
+var _log_views: Dictionary = {}   # LogProp -> LogView3D
+var _last_face := 0.0
 var _ghost := MeshInstance3D.new()  # 건설 미리보기 (조준한 칸에 반투명 건물)
 var _ghost_mat := StandardMaterial3D.new()
 var _ui := CanvasLayer.new()
@@ -397,6 +399,7 @@ func _process(delta: float) -> void:
 	_sync_units(delta)
 	_update_camera(delta)
 	_sync_towers(delta)
+	_sync_logs(delta)
 	_update_ghost()
 	_crosshair.queue_redraw()
 
@@ -413,11 +416,15 @@ func _physics_process(delta: float) -> void:
 		if Input.is_physical_key_pressed(KEY_D): side += 1.0
 		if Input.is_physical_key_pressed(KEY_A): side -= 1.0
 		dir = (_forward_2d() * clampf(fwd, -1, 1) + _right_2d() * clampf(side, -1, 1)).limit_length(1.0)
+	# 카메라 방향도 같이 보낸다 (통나무를 들면 캐릭터가 이쪽을 본다)
+	var face := _forward_2d().angle()
 	_drive_timer -= delta
-	if dir != _last_drive or (_drive_timer <= 0.0 and dir != Vector2.ZERO):
+	var turned := absf(angle_difference(face, _last_face)) > 0.01
+	if dir != _last_drive or turned or (_drive_timer <= 0.0 and dir != Vector2.ZERO):
 		_last_drive = dir
+		_last_face = face
 		_drive_timer = DRIVE_SEND_EVERY
-		world.request_drive.rpc_id(1, dir)
+		world.request_drive.rpc_id(1, dir, face)
 
 
 ## 커서는 게임 중 기본으로 잡아 두고(시점 회전), 창이 뜨거나 Alt/ESC 면 풀어 준다.
@@ -530,3 +537,20 @@ func _sync_towers(delta: float) -> void:
 		_tower_views[t] = tv
 	for t in _tower_views:
 		_tower_views[t].follow(delta, _camera)
+
+
+# ---------------------------------------------------------------- 통나무
+
+func _sync_logs(delta: float) -> void:
+	for p in world.logs():
+		if not _log_views.has(p):
+			var lv := LogView3D.new()
+			add_child(lv)
+			lv.setup(p)
+			_log_views[p] = lv
+	for p in _log_views.keys():
+		if not is_instance_valid(p):
+			_log_views[p].queue_free()
+			_log_views.erase(p)
+		else:
+			_log_views[p].follow(delta)

@@ -6,6 +6,7 @@ extends Node2D
 ##   WASD            내 일꾼 이동 (서버에 request_drive)
 ##   1, 2, 3         건설 모드 (벽·포탑·함정) → 좌클릭으로 조준한 칸에 건설 (Shift: 연속 건설)
 ##   좌클릭 / F      조준한 건물 수리 (움직이면 취소)
+##   E               가까운 통나무 들기 / 놓기
 ##   ESC / 우클릭    건설 취소
 ##   N               (방장) 준비 시간 건너뛰기
 ## 조준 위치는 화면 중앙 조준점이 바닥에 닿는 곳이며, 캐릭터에서 BUILD_REACH 안으로 제한된다.
@@ -43,6 +44,7 @@ var _round_breached: Dictionary = {}   # 서버 전용: 이번 웨이브에 뚫�
 var _barrage_timers: Dictionary = {}   # 서버 전용: peer -> 남은 시간
 var _blasts: Array = []                # 로컬: 폭발 이펙트
 var _overlay := Node2D.new()   # 입구 라벨, 폭발 이펙트 (가장 위에 그림)
+var _props := Node2D.new()     # 통나무 (모든 피어가 같은 이름으로 만든다)
 ## 조준 위치(월드 좌표)를 돌려주는 함수. 3D 화면(WorldView3D)이 카메라 레이로 계산해 넣어 준다.
 var aim_pos_provider := Callable()
 
@@ -51,10 +53,13 @@ func _ready() -> void:
 	_overlay.z_index = 10
 	_overlay.draw.connect(_draw_overlay)
 	add_child(_overlay)
+	_props.name = "Props"
+	add_child(_props)
 
 
 func start() -> void:
 	_assign_entrances()
+	_spawn_logs()
 	Upgrades.world = self
 	selection_changed.emit(build_type)
 	_overlay.queue_redraw()
@@ -69,6 +74,27 @@ func start() -> void:
 				_spawn_worker(peer, grid.core_center() + _formation_offset(i, Net.players.size() * Balance.WORKERS_PER_PLAYER) + Vector2(0, 40))
 				i += 1
 		_waves.begin_game()
+
+
+## 통나무를 맵에 놓는다 (모든 피어에서 같은 이름·위치 → 위치는 서버가 복제)
+func _spawn_logs() -> void:
+	for i in Balance.LOG_SPAWNS.size():
+		var spec: Array = Balance.LOG_SPAWNS[i]
+		var prop := LogProp.new()
+		prop.name = "Log%d" % (i + 1)
+		prop.setup((spec[0] as Vector2) * Balance.CELL_SIZE, spec[1])
+		_props.add_child(prop)
+		if multiplayer.is_server():
+			prop.slipped.connect(func(peer: int) -> void:
+				GameState.announce("%s 통나무를 놓쳤다!" % Balance.josa(player_name(peer), "이", "가")))
+
+
+func logs() -> Array[LogProp]:
+	var result: Array[LogProp] = []
+	for n in _props.get_children():
+		if n is LogProp:
+			result.append(n)
+	return result
 
 
 ## 입구를 참가자에게 번갈아 배정한다. 혼자면 모두 내 담당.
@@ -226,6 +252,9 @@ func _handle_key(key: InputEventKey) -> bool:
 		KEY_F:
 			_repair_aimed()
 			return true
+		KEY_E:
+			request_grab.rpc_id(1)
+			return true
 		KEY_N:
 			if multiplayer.is_server():
 				_waves.skip_prep()
@@ -344,6 +373,8 @@ func _occupied_cells() -> Array[Vector2i]:
 	for group in ["enemies", "units"]:
 		for node in get_tree().get_nodes_in_group(group):
 			cells.append(grid.pos_to_cell((node as Node2D).position))
+	for prop in logs():
+		cells.append_array(prop.covered_cells(grid))
 	return cells
 
 
@@ -492,12 +523,34 @@ func request_build(cell: Vector2i, type_id: String) -> void:
 
 ## 조종 입력 (매 물리 프레임). 보낸 사람의 일꾼만 움직인다.
 @rpc("any_peer", "call_local", "unreliable_ordered")
-func request_drive(dir: Vector2) -> void:
+func request_drive(dir: Vector2, face: float) -> void:
 	if not multiplayer.is_server() or not GameState.running:
 		return
 	var worker := _worker_of(_sender())
 	if worker:
-		worker.drive(dir)
+		worker.drive(dir, face)
+
+
+## 통나무 들기/놓기. 들고 있으면 놓고, 아니면 가장 가까운 (아무도 안 든) 통나무를 든다.
+@rpc("any_peer", "call_local", "reliable")
+func request_grab() -> void:
+	if not multiplayer.is_server() or not GameState.running:
+		return
+	var worker := _worker_of(_sender())
+	if worker == null:
+		return
+	if worker.carrying:
+		worker.carrying.release()
+		return
+	var best: LogProp = null
+	var best_d: float = Balance.LOG["grab_dist"]
+	for prop in logs():
+		var d := prop.distance_to_point(worker.position)
+		if not prop.is_held() and d <= best_d:
+			best_d = d
+			best = prop
+	if best:
+		best.grab(worker)
 
 
 ## 일꾼 명령. 보낸 사람이 소유한 일꾼에만 적용한다.

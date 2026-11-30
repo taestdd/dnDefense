@@ -27,6 +27,8 @@ var _repair_target: Tower
 var _logged_repair: Tower   # 플레이 로그: 같은 건물 연속 수리는 1회로 센다
 var _drive := Vector2.ZERO  # 서버 전용: 조종 입력 (길이 0~1, 월드 방향)
 var _drive_age := 0.0       # 마지막 입력 이후 시간. 입력이 끊기면 멈춘다
+var _face := 0.0            # 서버 전용: 플레이어 카메라가 보는 방향 (통나무를 들면 이쪽을 본다)
+var carrying: LogProp       # 서버 전용: 들고 있는 통나무
 
 
 ## 서버 전용: add_child 전에 호출한다.
@@ -39,7 +41,7 @@ func setup(grid: BuildGrid, p_owner: int, pos: Vector2, p_kind: String = "worker
 		setup_body(Balance.DRONE["radius"], 1.0, 0, 0)
 	else:
 		setup_body(Balance.WORKER["radius"], Balance.WORKER["mass"], Balance.LAYER_WORKER,
-			Balance.LAYER_TERRAIN | Balance.LAYER_WORKER | Balance.LAYER_ENEMY)
+			Balance.LAYER_TERRAIN | Balance.LAYER_WORKER | Balance.LAYER_ENEMY | Balance.LAYER_PROP)
 
 
 func _ready() -> void:
@@ -80,9 +82,10 @@ func command_repair(tower: Tower) -> void:
 	_set_path(tower.position)
 
 
-## 조종 입력. 움직이기 시작하면 수리 명령은 취소된다.
-func drive(dir: Vector2) -> void:
+## 조종 입력 (이동 방향, 카메라가 보는 방향). 움직이기 시작하면 수리 명령은 취소된다.
+func drive(dir: Vector2, face: float) -> void:
 	_drive = dir.limit_length(1.0)
+	_face = face
 	_drive_age = 0.0
 	if _drive != Vector2.ZERO and _order != Order.IDLE:
 		command_stop()
@@ -109,6 +112,8 @@ func _physics_process(delta: float) -> void:
 	if not multiplayer.is_server():
 		return
 	if not GameState.running:
+		if carrying:
+			carrying.release()
 		hold()
 		return
 	if is_drone():
@@ -120,9 +125,13 @@ func _physics_process(delta: float) -> void:
 	_drive_age += delta
 	if _drive_age > DRIVE_TIMEOUT:
 		_drive = Vector2.ZERO
+	# 통나무를 들고 있으면 카메라 방향을 본다 (뒷걸음질해도 통나무는 앞에)
+	if carrying:
+		facing = _face
 	if _drive != Vector2.ZERO:
 		steer(_drive * speed)
-		facing = _drive.angle()
+		if not carrying:
+			facing = _drive.angle()
 		if repair_fx != Vector2.ZERO:
 			repair_fx = Vector2.ZERO
 		return

@@ -220,7 +220,7 @@ func _process(delta: float) -> void:
 	if _selected != "":
 		hint = "좌클릭: 조준한 칸에 건설 (Shift 연속) · 우클릭/ESC: 취소 · 입구를 완전히 막아도 됩니다"
 	else:
-		hint = "WASD: 이동 · 마우스: 시점 · 건물 조준 후 좌클릭/F: 수리 · Alt/ESC: 마우스 커서"
+		hint = "WASD: 이동 · 마우스: 시점 · E: 통나무 들기/놓기 · 건물 조준 후 좌클릭/F: 수리 · Alt/ESC: 커서"
 	_help.text = "  ".join(parts) + "\n" + hint
 
 	var names: PackedStringArray = []

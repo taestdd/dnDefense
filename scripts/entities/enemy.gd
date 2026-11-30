@@ -60,7 +60,7 @@ func setup(grid: BuildGrid, spawner: WaveSpawner, p_type: String, p_entrance: in
 	hp = max_hp
 	_summon_timer = data().get("summon_every", 0.0)
 	setup_body(body_radius(), data()["mass"], Balance.LAYER_ENEMY,
-		Balance.LAYER_TERRAIN | Balance.LAYER_WORKER | Balance.LAYER_ENEMY)
+		Balance.LAYER_TERRAIN | Balance.LAYER_WORKER | Balance.LAYER_ENEMY | Balance.LAYER_PROP)
 
 
 ## 충돌 반지름 (큰 적도 한 칸 통로를 지나가도록 상한을 둔다)
