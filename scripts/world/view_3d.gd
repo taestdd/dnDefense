@@ -559,4 +559,4 @@ func _sync_logs(delta: float) -> void:
 			_log_views.erase(p)
 		else:
 			_log_views[p].set_highlight(p == target)
-			_log_views[p].follow(delta)
+			_log_views[p].follow(delta, _camera)

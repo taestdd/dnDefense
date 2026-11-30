@@ -87,6 +87,14 @@ func _spawn_logs() -> void:
 		if multiplayer.is_server():
 			prop.slipped.connect(func(peer: int) -> void:
 				GameState.announce("%s 통나무를 놓쳤다!" % Balance.josa(player_name(peer), "이", "가")))
+			prop.broken.connect(func() -> void:
+				GameState.announce("통나무가 부서졌다! 다음 준비 단계에 돌아옵니다"))
+
+
+## 서버 전용: 준비 단계마다 통나무 HP를 채우고, 부서진 것은 처음 자리로 돌려놓는다.
+func restore_logs() -> void:
+	for prop in logs():
+		prop.restore()
 
 
 func logs() -> Array[LogProp]:
@@ -556,7 +564,7 @@ func grabbable_log(worker: Unit) -> LogProp:
 	var best_d: float = Balance.LOG["grab_dist"]
 	for prop in logs():
 		var d := prop.distance_to_point(worker.position)
-		if not prop.is_held() and d <= best_d:
+		if not prop.is_held() and not prop.is_broken() and d <= best_d:
 			best_d = d
 			best = prop
 	return best

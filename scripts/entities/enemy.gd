@@ -13,6 +13,7 @@ extends BodyAgent
 ## 어픽스: GameState.affixes 에 따라 분노/신속/분열/장갑/도약/방해/떼거리/재생
 ## 몸 충돌(BodyAgent): 적끼리, 일꾼과 부딪히고 무게(mass)만큼 밀친다. 일꾼이 몸으로 막고 있으면
 ##   공격하지 않고 밀고 들어온다 — 일꾼보다 무겁거나 여럿이 함께 밀면 밀려난다.
+## 통나무: 처음엔 밀고 들어오다가, 밀어도 안 움직이면(양끝이 벽에 걸림 등) 때려서 부순다.
 
 var type_id := "runner"
 var hp := 40.0
@@ -42,6 +43,7 @@ var _leapt := false
 var _summon_timer := 0.0
 var _relocated := false
 var _relocate_timer := 0.0
+var _log_stuck := 0.0   # 앞을 막은 통나무를 밀어도 안 움직인 시간
 ## 로컬 전용 (모든 피어): 마지막 공격 — 3D 화면이 공격 동작·탄도선을 그리는 데 쓴다
 var attack_fx_target := Vector2.ZERO   # 맞은 곳의 상대 위치
 var attack_fx_msec := -100000          # 공격한 시각 (Time.get_ticks_msec)
@@ -171,7 +173,41 @@ func _physics_process(delta: float) -> void:
 	var to := target - position
 	if to.length() < ARRIVE_DIST:
 		_index += 1
+	if _hit_stuck_log(to, delta):
+		return
 	steer(to.normalized() * minf(_speed(), to.length() / delta) if to.length() > 0.01 else Vector2.ZERO)
+
+
+## 가려는 쪽(to)을 통나무가 막고 있고 밀어도 안 움직이면 그 통나무를 때린다.
+## 계속 밀고 있으므로 통나무가 풀려 움직이기 시작하면 다시 밀고 지나간다.
+func _hit_stuck_log(to: Vector2, delta: float) -> bool:
+	var blocking := _log_ahead(to)
+	if blocking == null or linear_velocity.length() > _speed() * 0.3:
+		_log_stuck = 0.0
+		return false
+	_log_stuck += delta
+	if _log_stuck < float(Balance.LOG["stuck_attack_after"]):
+		return false
+	steer(to.normalized() * _speed())
+	if _attack_cd <= 0.0:
+		_attack_cd = _attack_interval()
+		var hit := blocking.closest_point(position)
+		blocking.take_damage(data()["building_damage"] * GameState.affix_value("building_damage"))
+		_shot_fx.rpc(hit)
+	return true
+
+
+## 몸에 닿아 있고 가려는 쪽에 있는 통나무
+func _log_ahead(to: Vector2) -> LogProp:
+	var reach := body_radius() + float(Balance.LOG["thickness"]) * 0.5 + 4.0
+	for node in get_tree().get_nodes_in_group("logs"):
+		var lg := node as LogProp
+		if lg.is_broken():
+			continue
+		var off := lg.closest_point(position) - position
+		if off.length() <= reach and off.dot(to) > 0.0:
+			return lg
+	return null
 
 
 func _speed() -> float:
