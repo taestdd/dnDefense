@@ -6,7 +6,7 @@ extends Node2D
 ##   WASD            내 일꾼 이동 (서버에 request_drive)
 ##   1, 2, 3         건설 모드 (벽·포탑·함정) → 좌클릭으로 조준한 칸에 건설 (Shift: 연속 건설)
 ##   좌클릭 / F      조준한 건물 수리 (움직이면 취소)
-##   E               가까운 통나무 들기 / 놓기
+##   E               가까운 사다리 넘어뜨리기 / 통나무 들기·놓기
 ##   ESC / 우클릭    건설 취소
 ##   N               (방장) 준비 시간 건너뛰기
 ## 조준 위치는 화면 중앙 조준점이 바닥에 닿는 곳이며, 캐릭터에서 BUILD_REACH 안으로 제한된다.
@@ -44,7 +44,8 @@ var _round_breached: Dictionary = {}   # 서버 전용: 이번 웨이브에 뚫�
 var _barrage_timers: Dictionary = {}   # 서버 전용: peer -> 남은 시간
 var _blasts: Array = []                # 로컬: 폭발 이펙트
 var _overlay := Node2D.new()   # 입구 라벨, 폭발 이펙트 (가장 위에 그림)
-var _props := Node2D.new()     # 통나무 (모든 피어가 같은 이름으로 만든다)
+var _props := Node2D.new()     # 통나무·사다리 (모든 피어가 같은 이름으로 만든다)
+var _ladder_serial := 0        # 서버 전용
 ## 조준 위치(월드 좌표)를 돌려주는 함수. 3D 화면(WorldView3D)이 카메라 레이로 계산해 넣어 준다.
 var aim_pos_provider := Callable()
 
@@ -87,6 +88,57 @@ func _spawn_logs() -> void:
 		if multiplayer.is_server():
 			prop.slipped.connect(func(peer: int) -> void:
 				GameState.announce("%s 통나무를 놓쳤다!" % Balance.josa(player_name(peer), "이", "가")))
+			prop.broken.connect(func() -> void:
+				GameState.announce("통나무가 부서졌다! 다음 준비 단계에 돌아옵니다"))
+
+
+## 서버 전용: 준비 단계마다 통나무 HP를 채우고, 부서진 것은 처음 자리로 돌려놓는다.
+func restore_logs() -> void:
+	for prop in logs():
+		prop.restore()
+
+
+func ladders() -> Array[Ladder]:
+	var result: Array[Ladder] = []
+	for n in _props.get_children():
+		if n is Ladder and not (n as Ladder).gone:
+			result.append(n)
+	return result
+
+
+## 서버 전용: 사다리병이 foot 칸에서 wall 에 사다리를 세우기 시작한다. 이미 걸려 있으면 null.
+func spawn_ladder(carrier: Enemy, foot: Vector2i, wall: Vector2i) -> Ladder:
+	if grid.ladders.has(wall):
+		return null
+	_ladder_serial += 1
+	_spawn_ladder.rpc(_ladder_serial, foot, wall)
+	var ladder := _props.get_node_or_null("Ladder%d" % _ladder_serial) as Ladder
+	if ladder:
+		ladder.carrier = carrier
+	return ladder
+
+
+@rpc("authority", "call_local", "reliable")
+func _spawn_ladder(serial: int, foot: Vector2i, wall: Vector2i) -> void:
+	var ladder := Ladder.new()
+	ladder.name = "Ladder%d" % serial
+	ladder.setup(grid, foot, wall)
+	_props.add_child(ladder)
+
+
+## E 로 넘어뜨릴 사다리: 일꾼에서 사다리 발 또는 벽 중심까지 knock_reach 안 중 가장 가까운 것.
+## 서버 판정과 화면 안내가 같은 함수를 쓴다.
+func knockable_ladder(worker: Unit) -> Ladder:
+	if worker == null or worker.stunned:
+		return null
+	var best: Ladder = null
+	var best_d: float = Balance.LADDER["knock_reach"]
+	for ladder in ladders():
+		var d := ladder.distance_to_point(worker.position)
+		if d <= best_d:
+			best_d = d
+			best = ladder
+	return best
 
 
 func logs() -> Array[LogProp]:
@@ -503,7 +555,7 @@ func request_build(cell: Vector2i, type_id: String) -> void:
 	var peer := _sender()
 	var worker := _worker_of(peer)
 	# 3인칭: 캐릭터 가까이에만 지을 수 있다 (조준은 칸 단위라 반 칸 + 지연 여유를 둔다)
-	if worker == null or worker.position.distance_to(grid.cell_to_pos(cell)) > Balance.BUILD_REACH + Balance.CELL_SIZE:
+	if worker == null or worker.stunned or worker.position.distance_to(grid.cell_to_pos(cell)) > Balance.BUILD_REACH + Balance.CELL_SIZE:
 		return
 	if can_mount(cell, type_id, peer):
 		var mount_cost := build_cost(cell, type_id, peer)
@@ -537,20 +589,41 @@ func request_grab() -> void:
 	if not multiplayer.is_server() or not GameState.running:
 		return
 	var worker := _worker_of(_sender())
-	if worker == null:
+	if worker == null or worker.stunned:
 		return
 	if worker.carrying:
 		worker.carrying.release()
 		return
+	var ladder := knockable_ladder(worker)
+	if ladder:
+		ladder.fall("%s 사다리를 넘어뜨렸다!" % Balance.josa(player_name(worker.owner_peer), "이", "가"))
+		return
+	var best := grabbable_log(worker)
+	if best:
+		best.grab(worker)
+
+
+## E 를 누르면 들 통나무: 아무도 안 든 것 중 가장 가까운 것 (grab_dist 안).
+## 서버 판정과 화면 표시(강조·안내 문구)가 같은 함수를 쓴다.
+func grabbable_log(worker: Unit) -> LogProp:
+	if worker == null or worker.stunned:
+		return null
 	var best: LogProp = null
 	var best_d: float = Balance.LOG["grab_dist"]
 	for prop in logs():
 		var d := prop.distance_to_point(worker.position)
-		if not prop.is_held() and d <= best_d:
+		if not prop.is_held() and not prop.is_broken() and d <= best_d:
 			best_d = d
 			best = prop
-	if best:
-		best.grab(worker)
+	return best
+
+
+## 이 플레이어가 들고 있는 통나무 (모든 피어에서 복제된 held_by 로 판단)
+func log_held_by(peer: int) -> LogProp:
+	for prop in logs():
+		if prop.held_by == peer:
+			return prop
+	return null
 
 
 ## 일꾼 명령. 보낸 사람이 소유한 일꾼에만 적용한다.
@@ -563,7 +636,7 @@ func request_command(unit_names: PackedStringArray, order: int, target: Vector2)
 	var units: Array[Unit] = []
 	for unit_name in unit_names:
 		var u := _units.get_node_or_null(NodePath(unit_name)) as Unit
-		if u and u.owner_peer == peer:
+		if u and u.owner_peer == peer and not u.stunned:
 			units.append(u)
 	var tower: Tower = grid.towers.get(grid.pos_to_cell(target))
 	for i in units.size():

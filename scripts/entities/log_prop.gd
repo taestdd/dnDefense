@@ -9,10 +9,13 @@ extends RigidBody2D
 ##   각도: 붙잡는 회전력은 hold_torque 까지.
 ##         → 같은 힘이라도 손에서 멀리(끝쪽) 밀수록 회전력(힘 × 거리)이 커서 통나무가 돌아가며 밀린다.
 ##   손에서 slip_dist 넘게 밀려나면 놓친다.
+## HP: 밀어서 안 뚫리면(양끝이 벽에 걸림 등) 적이 때린다. 0이 되면 부서져 사라지고,
+##   다음 준비 단계에 처음 자리로 돌아온다 (restore).
 ##
 ## 물리는 서버에서만 돈다. 위치·각도·든 사람은 MultiplayerSynchronizer 로 복제한다.
 
 signal slipped(peer: int)
+signal broken
 
 const POS_GAIN := 14.0     # 손 위치에서 벗어난 거리 × 이 값 = 되돌아가려는 속도
 const ANG_GAIN := 10.0     # 각도 오차 × 이 값 = 되돌아가려는 각속도
@@ -20,16 +23,24 @@ const GRAB_GRACE := 0.6    # 든 직후 이 시간 동안은 놓치지 않는다
 
 ## 복제: 들고 있는 플레이어 peer (0 = 바닥에 놓임)
 var held_by := 0
+## 복제: 남은 HP (0 = 부서짐)
+var hp: float = Balance.LOG["hp"]
+var max_hp: float = Balance.LOG["hp"]
 
 var holder: Unit           # 서버 전용
 var _grace := 0.0
 var _d: Dictionary = Balance.LOG
+var _spawn_pos := Vector2.ZERO
+var _spawn_angle := 0.0
+var _shape: CollisionShape2D
 
 
 ## 모든 피어가 같은 이름·위치로 만든다 (add_child 전에 호출).
 func setup(pos: Vector2, angle: float) -> void:
 	position = pos
 	rotation = angle
+	_spawn_pos = pos
+	_spawn_angle = angle
 	gravity_scale = 0.0
 	can_sleep = false
 	mass = _d["mass"]
@@ -48,13 +59,14 @@ func setup(pos: Vector2, angle: float) -> void:
 	cs.shape = capsule
 	cs.rotation = PI * 0.5
 	add_child(cs)
+	_shape = cs
 	var sync := MultiplayerSynchronizer.new()
 	sync.name = "Sync"
 	var cfg := SceneReplicationConfig.new()
-	for prop in [".:position", ".:rotation", ".:held_by"]:
+	for prop in [".:position", ".:rotation", ".:held_by", ".:hp"]:
 		cfg.add_property(NodePath(prop))
 		cfg.property_set_replication_mode(NodePath(prop),
-			SceneReplicationConfig.REPLICATION_MODE_ON_CHANGE if prop == ".:held_by" else SceneReplicationConfig.REPLICATION_MODE_ALWAYS)
+			SceneReplicationConfig.REPLICATION_MODE_ALWAYS if prop in [".:position", ".:rotation"] else SceneReplicationConfig.REPLICATION_MODE_ON_CHANGE)
 	sync.replication_config = cfg
 	add_child(sync)
 
@@ -70,9 +82,15 @@ func is_held() -> bool:
 	return held_by != 0
 
 
+func is_broken() -> bool:
+	return hp <= 0.0
+
+
 ## 통나무가 덮고 있는 칸들 (건설 금지 판정용)
 func covered_cells(grid: BuildGrid) -> Array[Vector2i]:
 	var cells: Array[Vector2i] = []
+	if is_broken():
+		return cells
 	var axis := Vector2.from_angle(rotation)
 	var half: float = _d["length"] * 0.5
 	for i in 7:
@@ -82,12 +100,17 @@ func covered_cells(grid: BuildGrid) -> Array[Vector2i]:
 	return cells
 
 
-## 통나무 위에서 p 에 가장 가까운 점까지의 거리
-func distance_to_point(p: Vector2) -> float:
+## 통나무 중심선 위에서 p 에 가장 가까운 점
+func closest_point(p: Vector2) -> Vector2:
 	var axis := Vector2.from_angle(rotation)
 	var half: float = _d["length"] * 0.5
 	var t := clampf((p - position).dot(axis), -half, half)
-	return p.distance_to(position + axis * t)
+	return position + axis * t
+
+
+## 통나무 위에서 p 에 가장 가까운 점까지의 거리
+func distance_to_point(p: Vector2) -> float:
+	return p.distance_to(closest_point(p))
 
 
 # ---------------------------------------------------------------- 서버 전용
@@ -102,6 +125,29 @@ func place(pos: Vector2, angle: float) -> void:
 		PhysicsServer2D.body_set_state(get_rid(), PhysicsServer2D.BODY_STATE_TRANSFORM, Transform2D(angle, pos))
 		PhysicsServer2D.body_set_state(get_rid(), PhysicsServer2D.BODY_STATE_LINEAR_VELOCITY, Vector2.ZERO)
 		PhysicsServer2D.body_set_state(get_rid(), PhysicsServer2D.BODY_STATE_ANGULAR_VELOCITY, 0.0)
+
+
+## 서버 전용: 적에게 맞는다. 0이 되면 부서진다 (들고 있던 사람은 놓친다).
+func take_damage(amount: float) -> void:
+	if is_broken():
+		return
+	hp = maxf(0.0, hp - amount)
+	if is_broken():
+		release()
+		_set_solid(false)
+		broken.emit()
+
+
+## 서버 전용: 준비 단계마다 HP를 채운다. 부서졌으면 처음 자리로 돌아온다.
+func restore() -> void:
+	if is_broken():
+		_set_solid(true)
+		place(_spawn_pos, _spawn_angle)
+	hp = max_hp
+
+
+func _set_solid(on: bool) -> void:
+	_shape.set_deferred("disabled", not on)
 
 
 func grab(u: Unit) -> void:

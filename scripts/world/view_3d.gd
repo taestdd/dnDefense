@@ -57,6 +57,7 @@ var _unit_views: Dictionary = {}  # Unit -> UnitView3D
 var _enemy_views: Dictionary = {} # Enemy -> EnemyView3D
 var _tower_views: Dictionary = {} # Tower -> TowerView3D
 var _log_views: Dictionary = {}   # LogProp -> LogView3D
+var _ladder_views: Dictionary = {}  # Ladder -> LadderView3D
 var _last_face := 0.0
 var _ghost := MeshInstance3D.new()  # 건설 미리보기 (조준한 칸에 반투명 건물)
 var _ghost_mat := StandardMaterial3D.new()
@@ -400,6 +401,7 @@ func _process(delta: float) -> void:
 	_update_camera(delta)
 	_sync_towers(delta)
 	_sync_logs(delta)
+	_sync_ladders(delta)
 	_update_ghost()
 	_crosshair.queue_redraw()
 
@@ -503,7 +505,7 @@ func _sync_units(delta: float) -> void:
 			view.setup(u)
 			add_child(view)
 			_unit_views[u] = view
-		view.follow(delta)
+		view.follow(delta, _camera)
 
 	for e in _enemy_views.keys():
 		if not is_instance_valid(e) or not e.is_inside_tree() or not e.is_alive():
@@ -542,6 +544,11 @@ func _sync_towers(delta: float) -> void:
 # ---------------------------------------------------------------- 통나무
 
 func _sync_logs(delta: float) -> void:
+	# E 로 들 수 있는 통나무를 강조한다 (내가 이미 들고 있으면 없음)
+	var me := world.my_worker()
+	var target: LogProp = null
+	if me and world.log_held_by(me.owner_peer) == null and world.knockable_ladder(me) == null:
+		target = world.grabbable_log(me)
 	for p in world.logs():
 		if not _log_views.has(p):
 			var lv := LogView3D.new()
@@ -553,4 +560,27 @@ func _sync_logs(delta: float) -> void:
 			_log_views[p].queue_free()
 			_log_views.erase(p)
 		else:
-			_log_views[p].follow(delta)
+			_log_views[p].set_highlight(p == target)
+			_log_views[p].follow(delta, _camera)
+
+
+# ---------------------------------------------------------------- 사다리
+
+func _sync_ladders(delta: float) -> void:
+	var me := world.my_worker()
+	var target: Ladder = null
+	if me and world.log_held_by(me.owner_peer) == null:
+		target = world.knockable_ladder(me)
+	for l in world.ladders():
+		if not _ladder_views.has(l):
+			var lv := LadderView3D.new()
+			add_child(lv)
+			lv.setup(l)
+			_ladder_views[l] = lv
+	for l in _ladder_views.keys():
+		if not is_instance_valid(l) or l.gone:
+			_ladder_views[l].topple()
+			_ladder_views.erase(l)
+		else:
+			_ladder_views[l].set_highlight(l == target)
+			_ladder_views[l].follow(delta, _camera)

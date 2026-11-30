@@ -83,6 +83,7 @@ func begin_prep() -> void:
 	GameState.enemy_mult = _pending_mult
 	_pending_mult = 1.0
 	Upgrades.new_round()
+	_world.restore_logs()
 
 	var special: Dictionary = data.get("special", {})
 	_special_type = ""
