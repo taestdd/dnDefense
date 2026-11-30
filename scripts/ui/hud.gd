@@ -234,7 +234,7 @@ func _process(delta: float) -> void:
 	_players.text = ", ".join(names)
 
 
-## 통나무 안내: 들고 있으면 "놓기", 손 닿는 곳에 있으면 "들기", 아니면 없음
+## E 안내 (서버의 request_grab 과 같은 순서): 들고 있으면 "놓기" → 사다리 "넘어뜨리기" → 통나무 "들기"
 func _log_hint() -> String:
 	if _world == null:
 		return ""
@@ -243,6 +243,8 @@ func _log_hint() -> String:
 		return ""
 	if _world.log_held_by(me.owner_peer):
 		return "[E] 통나무 내려놓기 (느리게 움직임) · "
+	if _world.knockable_ladder(me):
+		return "[E] 사다리 넘어뜨리기 · "
 	if _world.grabbable_log(me):
 		return "[E] 통나무 들기 · "
 	return ""

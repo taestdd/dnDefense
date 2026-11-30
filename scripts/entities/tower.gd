@@ -179,6 +179,14 @@ func _physics_process(delta: float) -> void:
 		return
 	var sd := _shooter_data()
 	var range_px: float = sd["range"] + Upgrades.tower_mod(self, "turret_range") * Balance.CELL_SIZE
+	# 사다리가 사거리 안에 있으면 그걸 먼저 쏜다 (세우는 중 포함)
+	var ladder := _find_ladder(range_px)
+	if ladder:
+		var ldmg: float = sd["damage"] * (1.0 + Upgrades.tower_mod(self, "turret_damage"))
+		ladder.take_damage(ldmg)
+		_cooldown = sd["cooldown"] / (1.0 + Upgrades.tower_mod(self, "turret_rate"))
+		_shot_fx.rpc(ladder.mid_pos())
+		return
 	var target := _find_target(range_px)
 	if target == null:
 		return
@@ -209,6 +217,20 @@ func _find_target(range_px: float) -> Enemy:
 		if d <= best_d:
 			best_d = d
 			best = e
+	return best
+
+
+func _find_ladder(range_px: float) -> Ladder:
+	var best: Ladder = null
+	var best_d := range_px * range_px
+	for node in get_tree().get_nodes_in_group("ladders"):
+		var l := node as Ladder
+		if l.gone:
+			continue
+		var d := position.distance_squared_to(l.mid_pos())
+		if d <= best_d:
+			best_d = d
+			best = l
 	return best
 
 

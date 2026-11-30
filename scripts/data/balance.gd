@@ -64,6 +64,12 @@ const ENEMIES := {
 		"attack_range": 3.0 * CELL_SIZE, "prefers_turrets": true,
 		"color": Color(1.0, 0.6, 0.2),
 	},
+	"ladder": {
+		"mass": 1.5, "name": "사다리병", "hp": 90.0, "speed": 55.0, "radius": 8.0,
+		"building_damage": 3.0, "attack_interval": 1.0, "core_damage": 1, "gold": 3,
+		"ladder_setup_sec": 4.0,   # 막힌 벽 앞에서 이 시간 동안 사다리를 세운다 (LADDER 참고)
+		"color": Color(0.4, 0.65, 0.3),
+	},
 	"ram": {
 		"mass": 12.0, "name": "파성추", "hp": 1500.0, "speed": 35.0, "radius": 13.0, "boss": true,
 		"building_damage": 120.0, "attack_interval": 1.5, "core_damage": 5, "gold": 5,
@@ -97,13 +103,13 @@ const SPECIAL_HP_SCALES_WITH_PLAYERS := true
 const ROUNDS := [
 	{"enemies": {"runner": 15}, "interval": 1.0},
 	{"enemies": {"runner": 25}, "interval": 0.8},
-	{"enemies": {"runner": 20, "tanker": 3}, "interval": 0.8, "affixes": 1},
-	{"enemies": {"runner": 15}, "interval": 0.9, "affixes": 1,
+	{"enemies": {"runner": 20, "tanker": 3, "ladder": 2}, "interval": 0.8, "affixes": 1},
+	{"enemies": {"runner": 15, "ladder": 2}, "interval": 0.9, "affixes": 1,
 		"special": {"type": "ram", "entrances": 1}},
-	{"enemies": {"runner": 20, "tanker": 4, "ranged": 4}, "interval": 0.7, "affixes": 1},
-	{"enemies": {"runner": 25, "tanker": 5, "ranged": 6}, "interval": 0.6, "affixes": 2},
-	{"enemies": {"runner": 30, "tanker": 6, "ranged": 8}, "interval": 0.5, "affixes": 2},
-	{"enemies": {"runner": 20}, "interval": 0.8, "affixes": 1,
+	{"enemies": {"runner": 20, "tanker": 4, "ranged": 4, "ladder": 3}, "interval": 0.7, "affixes": 1},
+	{"enemies": {"runner": 25, "tanker": 5, "ranged": 6, "ladder": 4}, "interval": 0.6, "affixes": 2},
+	{"enemies": {"runner": 30, "tanker": 6, "ranged": 8, "ladder": 5}, "interval": 0.5, "affixes": 2},
+	{"enemies": {"runner": 20, "ladder": 3}, "interval": 0.8, "affixes": 1,
 		"special": {"type": "boss", "entrances": 1}},
 ]
 ## 특수 적은 입구의 일반 적이 이만큼 나온 뒤에 등장한다
@@ -241,6 +247,19 @@ const LOG := {
 	"carry_speed_mult": 0.75,  # 들고 있으면 일꾼 이동 속도 × 이 값
 	"carry_turn_speed": 4.0,   # 들고 있을 때 몸을 돌리는 속도 (rad/s). 시점을 확 돌려도 통나무는 천천히 따라 돈다
 }
+# ---------------------------------------------------------------- 사다리 (사다리병이 들고 와서 세움)
+## 사다리병은 막힌 벽 앞(바깥 칸)에서 ladder_setup_sec 동안 사다리를 세운다. 다 세우면 모든 적이
+## 그 벽을 부수지 않고 넘어온다 (경로에서 그 벽 칸 비용이 BUILDING_PATH_WEIGHT → path_weight).
+## 막는 법: 세우기 전에 사다리병 처치 / 일꾼이 E 로 넘어뜨리기 (안·밖 모두) /
+##          포탑이 쏴서 부수기 (포탑은 사다리를 먼저 쏜다) / 든 통나무로 사다리 끝을 밀기
+const LADDER := {
+	"hp": 60.0,
+	"path_weight": 4.0,        # 사다리가 걸린 벽 칸을 지나가는 비용 (빈 칸 1, 벽 40)
+	"climb_speed_mult": 0.5,   # 오르내릴 때 이동 속도 배율
+	"fall_damage": 15.0,       # 오르다(바깥쪽 절반) 사다리가 넘어가면 바깥으로 떨어지며 받는 피해
+	"knock_reach": 1.5 * CELL_SIZE,   # 일꾼이 이 거리 안에서 E (사다리 발 또는 벽 중심까지)
+}
+
 ## 게임 시작 때 놓이는 통나무: [중심 칸 좌표(소수), 각도(라디안)]
 const LOG_SPAWNS := [
 	[Vector2(16.0, 11.5), 0.0],

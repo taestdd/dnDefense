@@ -15,6 +15,9 @@ extends BodyAgent
 ##   밀면서 때린다 — 일꾼보다 무겁거나 여럿이 함께 밀면 밀려난다. 일꾼은 HP 0이면 기절한다.
 ## 접촉 공격: 가는 쪽에 닿은 통나무·일꾼은 바로 때리고, 앞을 막은 벽은 막혀서 느려지면 바로 때린다
 ##   (경로가 그 벽을 지나지 않아도). 통나무를 든 일꾼을 때리면 통나무가 대신 맞는다.
+## 사다리: 사다리병(has_ladder)은 막힌 벽 앞에서 벽을 때리는 대신 사다리를 세운다 (Ladder).
+##   걸린 사다리는 모든 적이 넘는다 — 발 → 벽 위 → 안쪽 칸으로 몸 충돌 없이(유령) 천천히 움직인다.
+##   오르는 중(벽 위에 닿기 전) 사다리가 넘어가면 바깥으로 떨어져 피해를 입는다.
 
 var type_id := "runner"
 var hp := 40.0
@@ -25,6 +28,10 @@ var burrowed := false:   # 땅속 이동 중 (보스 기믹)
 		visible = not value
 
 var entrance := 0      # 서버 전용: 나온 입구 번호
+## 복제: 사다리를 메고 있다 (사다리병, 세우기 전)
+var has_ladder := false
+## 복제: 사다리를 오른 높이 (0 = 땅, 1 = 벽 위) — 3D 화면이 띄워 그린다
+var climb_h := 0.0
 
 const ARRIVE_DIST := 4.0
 const OFF_PATH_DIST := 1.5 * Balance.CELL_SIZE   # 이보다 멀리 밀려나면 경로를 다시 찾는다
@@ -44,6 +51,13 @@ var _leapt := false
 var _summon_timer := 0.0
 var _relocated := false
 var _relocate_timer := 0.0
+var _raising: Ladder              # 세우는 중인 사다리
+var _raise_retry := 0.0           # 사다리를 거둔 뒤 다시 세우기까지
+var _climb: Ladder                # 오르내리는 중인 사다리 (넘어가면 해제될 수 있음)
+var _climbing := false
+var _side := 1.0                  # 앞이 적에게 막히면 비켜설 쪽 (태어날 때 랜덤으로 정해 무리가 양옆으로 퍼진다)
+var _climb_pts := PackedVector2Array()   # 발 → 벽 위 → 안쪽 칸
+var _climb_i := 0
 ## 로컬 전용 (모든 피어): 마지막 공격 — 3D 화면이 공격 동작·탄도선을 그리는 데 쓴다
 var attack_fx_target := Vector2.ZERO   # 맞은 곳의 상대 위치
 var attack_fx_msec := -100000          # 공격한 시각 (Time.get_ticks_msec)
@@ -61,6 +75,8 @@ func setup(grid: BuildGrid, spawner: WaveSpawner, p_type: String, p_entrance: in
 	max_hp = maxf(1.0, data()["hp"] * hp_ratio)
 	hp = max_hp
 	_summon_timer = data().get("summon_every", 0.0)
+	has_ladder = data().has("ladder_setup_sec") and not is_child
+	_side = 1.0 if randf() < 0.5 else -1.0
 	setup_body(body_radius(), data()["mass"], Balance.LAYER_ENEMY,
 		Balance.LAYER_TERRAIN | Balance.LAYER_WORKER | Balance.LAYER_ENEMY | Balance.LAYER_PROP)
 
@@ -135,6 +151,15 @@ func _physics_process(delta: float) -> void:
 			_summon_timer = d["summon_every"]
 			_summon()
 
+	# 사다리: 오르내리는 중 / 세우는 중이면 그것만 한다
+	if _climbing:
+		_climb_process(delta)
+		return
+	_raise_retry -= delta
+	if _raising:
+		hold()   # 무리에 밀려도 제자리를 버틴다 (밀려나 발 칸을 벗어나면 사다리를 거둔다)
+		return
+
 	var cur := _grid.pos_to_cell(position)
 	if _grid.is_core(cur):
 		_dead = true
@@ -159,10 +184,14 @@ func _physics_process(delta: float) -> void:
 			steer(Vector2.ZERO)
 			return
 	_skip_passed_points()
+	if _try_start_climb():
+		return
 
 	var target_building := _pick_attack_target(cur)
 	if target_building:
 		steer(Vector2.ZERO)
+		if _try_raise_ladder(cur, target_building):
+			return
 		if _try_leap(target_building):
 			return
 		if _attack_cd <= 0.0:
@@ -176,11 +205,93 @@ func _physics_process(delta: float) -> void:
 		_index += 1
 	if _hit_contact(to):
 		return
+	# 앞의 적에게 막혀 못 가면 옆으로 비켜선다: 모두 같은 점으로 가면 한 줄로 늘어서서
+	# 맨 앞 하나만 벽을 때리고, 뒤의 적(사다리병 포함)은 벽에 닿지도 못한다
+	if linear_velocity.length() < _speed() * 0.3 and _enemy_ahead(to):
+		to += to.normalized().orthogonal() * _side * Balance.CELL_SIZE
 	# 감속은 마지막 점에서만: 중간 점마다 감속하면 무리 속에서 밀 힘이 거의 안 나와 뭉쳐 멈춘다
 	var spd := _speed()
 	if _index >= _path.size() - 1:
 		spd = minf(spd, to.length() / delta)
 	steer(to.normalized() * spd if to.length() > 0.01 else Vector2.ZERO)
+
+
+# ---------------------------------------------------------------- 사다리
+
+## 사다리병: 경로가 막힌 벽 바로 앞(상하좌우)에 서 있고, 벽 너머가 내려설 수 있는 칸이면 사다리를 세운다.
+func _try_raise_ladder(cur: Vector2i, blocker: Tower) -> bool:
+	if not has_ladder or _raise_retry > 0.0 or data().get("attack_range", 0.0) > 0.0:
+		return false
+	var d := blocker.cell - cur
+	if absi(d.x) + absi(d.y) != 1 or _grid.ladders.has(blocker.cell):
+		return false
+	if not _grid.is_open_floor(blocker.cell + d):
+		return false   # 벽이 2줄이거나 너머가 바위면 못 넘는다 → 그냥 때린다
+	var world := Upgrades.world as GameWorld
+	if world == null:
+		return false
+	_raising = world.spawn_ladder(self, cur, blocker.cell)
+	return _raising != null
+
+
+## Ladder 가 부른다: 다 세웠다 → 이제 평범한 적처럼 넘어간다
+func ladder_installed() -> void:
+	has_ladder = false
+	_raising = null
+	_repath()
+
+
+## Ladder 가 부른다: 세우던 사다리를 거뒀다 (밀려남·넘어뜨림). 사다리는 아직 메고 있다.
+func ladder_aborted() -> void:
+	_raising = null
+	_raise_retry = 1.5
+
+
+## 다음 경로점이 사다리가 걸린 벽이고 바로 앞이면 오르기 시작한다.
+func _try_start_climb() -> bool:
+	if _index >= _path.size():
+		return false
+	var cell := _grid.pos_to_cell(_path[_index])
+	if not _grid.has_ladder(cell) or position.distance_to(_path[_index]) > Balance.CELL_SIZE * 1.3:
+		return false
+	var ladder: Ladder = _grid.ladders[cell]
+	_climb = ladder
+	_climbing = true
+	_climb_pts = PackedVector2Array([ladder.foot_pos(), ladder.wall_pos(), ladder.exit_pos()])
+	_climb_i = 0
+	set_ghost(true)
+	return true
+
+
+func _climb_process(delta: float) -> void:
+	var ladder_ok := is_instance_valid(_climb) and not _climb.gone
+	if not ladder_ok and _climb_i <= 1:
+		# 벽 위에 닿기 전에 사다리가 넘어갔다 → 바깥으로 떨어진다
+		var foot := _climb_pts[0]
+		_end_climb(foot)
+		take_damage(Balance.LADDER["fall_damage"])
+		return
+	var target := _climb_pts[_climb_i]
+	var speed := _speed() * float(Balance.LADDER["climb_speed_mult"])
+	position = position.move_toward(target, speed * delta)
+	# 높이: 발 → 벽 위로 오르고, 벽 위 → 안쪽으로 내려간다
+	if _climb_i == 1:
+		climb_h = 1.0 - clampf(position.distance_to(target) / _climb_pts[0].distance_to(target), 0.0, 1.0)
+	elif _climb_i == 2:
+		climb_h = clampf(position.distance_to(target) / _climb_pts[1].distance_to(target), 0.0, 1.0)
+	if position.distance_to(target) < 1.0:
+		_climb_i += 1
+		if _climb_i >= _climb_pts.size():
+			_end_climb(position)
+
+
+func _end_climb(pos: Vector2) -> void:
+	_climb = null
+	_climbing = false
+	climb_h = 0.0
+	set_ghost(false)
+	teleport(pos)
+	_repath()
 
 
 ## 무리에 밀려 경로점을 이미 지나쳤거나 몸이 닿을 만큼 가까우면 다음 점으로 넘어간다.
@@ -208,6 +319,8 @@ func _hit_contact(to: Vector2) -> bool:
 		_attack_cd = _attack_interval()
 		var dmg: float = data()["building_damage"] * GameState.affix_value("building_damage")
 		if victim is Tower:
+			if _try_raise_ladder(_grid.pos_to_cell(position), victim):
+				return true
 			_attack(victim)
 		elif victim is LogProp:
 			var lg := victim as LogProp
@@ -222,6 +335,20 @@ func _hit_contact(to: Vector2) -> bool:
 				u.take_damage(dmg)
 			_shot_fx.rpc(u.position)
 	return true
+
+
+## 가는 쪽으로 몸이 닿은 다른 적이 있나
+func _enemy_ahead(to: Vector2) -> bool:
+	var dir := to.normalized()
+	for node in get_tree().get_nodes_in_group("enemies"):
+		var e := node as Enemy
+		if e == self or e._climbing or e.burrowed:
+			continue
+		var off := e.position - position
+		var reach := body_radius() + e.body_radius() + 4.0
+		if off.length_squared() <= reach * reach and off.normalized().dot(dir) > 0.5:
+			return true
+	return false
 
 
 ## 때릴 대상: 통나무 → 일꾼 → (막혀서 느려졌으면) 앞을 막은 벽
@@ -240,8 +367,9 @@ func _contact_target(to: Vector2) -> Node2D:
 			return u
 	if linear_velocity.length() < _speed() * 0.5:
 		var probe := position + dir * (body_radius() + 6.0)
-		var wall := _grid.blocker_at(_grid.pos_to_cell(probe))
-		if wall:
+		var probe_cell := _grid.pos_to_cell(probe)
+		var wall := _grid.blocker_at(probe_cell)
+		if wall and not _grid.has_ladder(probe_cell):
 			return wall
 	return null
 
@@ -294,7 +422,7 @@ func _pick_attack_target(cur: Vector2i) -> Tower:
 	if attack_range <= 0.0:
 		# 근접: 다음 칸이 벽/포탑이면 그걸 때린다
 		var next_cell := _grid.pos_to_cell(_path[_index])
-		var blocker := _grid.blocker_at(next_cell) if next_cell != cur else null
+		var blocker := _grid.blocker_at(next_cell) if next_cell != cur and not _grid.has_ladder(next_cell) else null
 		# 밀려나 있으면 벽에 붙을 때까지 다가간다 (멀리서 때리지 않게)
 		if blocker and position.distance_to(blocker.position) > Balance.CELL_SIZE * 0.5 + body_radius() + 6.0:
 			return null
@@ -313,7 +441,10 @@ func _pick_attack_target(cur: Vector2i) -> Tower:
 			return best
 	# 경로상 첫 번째 막는 건물이 사거리 안이면 그걸 쏜다
 	for i in range(_index, _path.size()):
-		var b := _grid.blocker_at(_grid.pos_to_cell(_path[i]))
+		var c := _grid.pos_to_cell(_path[i])
+		var b := _grid.blocker_at(c)
+		if b and _grid.has_ladder(c):
+			continue   # 사다리로 넘을 벽
 		if b:
 			return b if position.distance_to(b.position) <= attack_range else null
 	return null
@@ -381,6 +512,10 @@ func take_damage(amount: float, from_turret: bool = false) -> void:
 
 func _die() -> void:
 	_dead = true
+	if _raising and is_instance_valid(_raising):
+		_raising.fall("")
+	if _climbing:
+		climb_h = 0.0
 	Playtest.enemy_killed(type_id)
 	GameState.add_gold_all(data()["gold"])
 	# 어픽스 분열: 일반 적은 죽을 때 작은 적 2마리
@@ -415,7 +550,7 @@ func _start_relocate() -> void:
 
 ## 맵이 바뀌면(건설·파괴) 현재 칸에서 경로를 다시 찾는다.
 func _repath() -> void:
-	if burrowed:
+	if burrowed or _climbing:
 		return
 	_path = _grid.enemy_path(position)
 	_index = 0

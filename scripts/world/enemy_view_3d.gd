@@ -19,6 +19,7 @@ var _ranged := false
 var _phase := 0.0
 var _last_pos := Vector3.ZERO
 var _sink := 0.0              # 땅속으로 들어간 깊이 (0 = 지상)
+var _carried: Node3D          # 사다리병이 등에 멘 사다리 (세우면 사라짐)
 
 
 func setup(e: Enemy) -> void:
@@ -36,6 +37,7 @@ func setup(e: Enemy) -> void:
 		"ram": _build_ram(color)
 		"giant": _build_giant(color)
 		"commander": _build_commander(color, d)
+		"ladder": _build_ladderman(color)
 		_: _build_runner(color)
 	if e.is_boss():
 		_add_boss_ring(color)
@@ -111,6 +113,23 @@ func _build_runner(color: Color) -> void:
 	_eyes(r * 1.6, r * 3.3, r * 0.35, r * 0.15)
 	for z in [-r * 0.5, r * 0.5]:
 		_capsule(r * 0.28, r * 1.6, color.darkened(0.3), Vector3(0, r * 0.7, z))
+	_hp_height = r * 4.8
+
+
+## 사다리병: 러너보다 곧은 몸, 등에 긴 사다리를 비스듬히 멘다
+func _build_ladderman(color: Color) -> void:
+	var r := _r
+	_capsule(r, r * 3.0, color, Vector3(0, r * 1.7, 0))
+	_ball(r * 0.75, color.lightened(0.15), Vector3(r * 0.3, r * 3.3, 0))
+	_eyes(r * 0.95, r * 3.4, r * 0.3, r * 0.13)
+	for z in [-r * 0.5, r * 0.5]:
+		_capsule(r * 0.28, r * 1.6, color.darkened(0.3), Vector3(0, r * 0.7, z))
+	var wood := StandardMaterial3D.new()
+	wood.albedo_color = LadderView3D.COLOR_WOOD
+	_carried = LadderView3D.make_ladder(1.3, 0.3, wood)
+	_carried.position = Vector3(-r * 1.2, r * 0.6, 0)
+	_carried.rotation = Vector3(PI * 0.5, 0, -1.1)   # 등 뒤로 비스듬히 눕힌다
+	_model.add_child(_carried)
 	_hp_height = r * 4.8
 
 
@@ -265,10 +284,15 @@ func follow(delta: float, camera: Camera3D) -> void:
 	# 땅속 이동: 땅으로 가라앉았다가 새 입구에서 솟아오른다
 	_sink = move_toward(_sink, BURROW_DEPTH if enemy.burrowed else 0.0, delta * 3.0)
 	_model.position.y -= _sink
+	# 사다리: 오른 만큼 띄워 그린다 (벽 위 = 벽 높이)
+	_model.position.y += enemy.climb_h * TowerView3D.WALL_HEIGHT
+	if _carried:
+		_carried.visible = enemy.has_ladder
 	visible = _sink < BURROW_DEPTH - 0.01
 
 	# 체력바
 	_hp_bar.update(enemy.hp / enemy.max_hp if enemy.max_hp > 0.0 else 1.0, camera, enemy.burrowed)
+	_hp_bar.position.y = _hp_height + 0.25 + enemy.climb_h * TowerView3D.WALL_HEIGHT
 
 	# 원거리·보스 공격 탄도선
 	_tracer.visible = (_ranged or enemy.is_boss()) and since < TRACER_SEC

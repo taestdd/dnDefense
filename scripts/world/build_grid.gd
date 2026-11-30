@@ -24,6 +24,7 @@ var spawns: Array[Vector2i] = []      # 입구 번호 = 이 배열의 순서
 var core_cells: Array[Vector2i] = []
 var goal := NO_CELL                   # 적 경로 탐색의 목표 (코어 칸 중 하나)
 var towers: Dictionary = {}           # Vector2i -> Tower
+var ladders: Dictionary = {}          # 벽 칸 Vector2i -> Ladder (세우는 중 포함)
 ## 구역: 칸 -> 입구 번호. 통로 + 입구 칸 + 안쪽 공간 중 그 입구에 가까운 쪽이 한 구역이다.
 var zone_of: Dictionary = {}
 var inner_cells: Dictionary = {}      # 링 안쪽(코어 구역) 칸
@@ -242,6 +243,33 @@ func place_tower(cell: Vector2i, tower: Tower) -> void:
 		_enemy_astar.set_point_weight_scale(cell, Balance.BUILDING_PATH_WEIGHT)
 		_unit_astar.set_point_solid(cell, true)
 	_changed()
+
+
+# ---------------------------------------------------------------- 사다리
+
+## 사다리를 내려올 수 있는 칸: 바닥이고 길을 막는 건물이 없다
+func is_open_floor(cell: Vector2i) -> bool:
+	return _is_floor(cell) and blocker_at(cell) == null
+
+
+## 이 벽에 다 세운 사다리가 걸려 있나 (세우는 중이면 false)
+func has_ladder(cell: Vector2i) -> bool:
+	var l: Ladder = ladders.get(cell)
+	return l != null and l.installed and not l.gone
+
+
+## 사다리가 걸리면 그 벽 칸은 적에게 "느리지만 지나갈 수 있는 칸"이 된다
+func set_ladder_installed(cell: Vector2i, on: bool) -> void:
+	if blocker_at(cell):
+		_enemy_astar.set_point_weight_scale(cell, Balance.LADDER["path_weight"] if on else Balance.BUILDING_PATH_WEIGHT)
+	_changed()
+
+
+func clear_ladder(cell: Vector2i) -> void:
+	var was_installed: bool = ladders.has(cell) and (ladders[cell] as Ladder).installed
+	ladders.erase(cell)
+	if was_installed:
+		set_ladder_installed(cell, false)
 
 
 func remove_tower(cell: Vector2i) -> void:
