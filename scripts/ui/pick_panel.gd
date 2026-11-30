@@ -13,6 +13,7 @@ var _vote_buttons := HBoxContainer.new()
 
 
 func _ready() -> void:
+	add_to_group("modal_ui")
 	layer = 3
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -56,6 +57,11 @@ func _ready() -> void:
 	GameState.vote_closed.connect(_on_vote_closed)
 	_vote_box.visible = false
 	_refresh()
+
+
+## 마우스 커서가 필요한 창이 떠 있는지 (클래스·카드 선택, 투표)
+func is_open() -> bool:
+	return _panel.visible
 
 
 func _process(_delta: float) -> void:

@@ -205,6 +205,7 @@ const WORKER := {
 	"repair_range": 1.5 * CELL_SIZE,     # 건물 중심까지 이 거리 안이면 수리
 }
 const WORKERS_PER_PLAYER := 1
+const BUILD_REACH := 4.0 * CELL_SIZE    # 3인칭 조작: 캐릭터에서 이 거리 안의 칸에만 건설·수리 조준
 
 # ---------------------------------------------------------------- 협동
 const SUPPORT_BUILD_COST_MULT := 1.5   # 팀원 구역에 지으면 비용 +50%

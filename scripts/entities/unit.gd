@@ -1,30 +1,20 @@
 class_name Unit
 extends Node2D
-## 일꾼. 플레이어가 조종하며, 싸우지 않고 건물을 수리한다 (무료, 초당 HP 20).
+## 일꾼. 플레이어가 3인칭으로 직접 조종하며, 싸우지 않고 건물을 수리한다 (무료, 초당 HP 20).
 ## kind == "drone" 이면 카드 "수리 드론": 조종할 수 없고, 주인의 가장 약한 건물로 날아가 자동 수리한다.
-## 명령(이동/수리/정지)은 서버가 받아 실행하고, 위치·방향·수리 이펙트는 unit.tscn 의
-## MultiplayerSynchronizer 가 복제한다. 선택(selected)은 각자 화면에서만 쓰는 로컬 상태다.
+## 이동 입력(drive)과 수리 명령은 서버가 받아 실행하고, 위치·방향·수리 이펙트는 unit.tscn 의
+## MultiplayerSynchronizer 가 복제한다. 모습은 WorldView3D 가 3D로 그린다.
 
 enum Order { IDLE, MOVE, REPAIR }
+
+const DRIVE_TIMEOUT := 0.3
 
 # 스폰 시 1회 복제
 var owner_peer := 1
 var kind := "worker"
 # 계속 복제
-var facing := 0.0:
-	set(value):
-		facing = value
-		queue_redraw()
-var repair_fx := Vector2.ZERO:   # 수리 중인 건물의 상대 위치 (0 = 수리 안 함)
-	set(value):
-		repair_fx = value
-		queue_redraw()
-
-## 로컬 전용: 내 화면에서 선택됐는지
-var selected := false:
-	set(value):
-		selected = value
-		queue_redraw()
+var facing := 0.0
+var repair_fx := Vector2.ZERO   # 수리 중인 건물의 상대 위치 (0 = 수리 안 함)
 
 var _grid: BuildGrid
 var _order := Order.IDLE
@@ -32,6 +22,8 @@ var _path := PackedVector2Array()
 var _index := 0
 var _repair_target: Tower
 var _logged_repair: Tower   # 플레이 로그: 같은 건물 연속 수리는 1회로 센다
+var _drive := Vector2.ZERO  # 서버 전용: 조종 입력 (길이 0~1, 월드 방향)
+var _drive_age := 0.0       # 마지막 입력 이후 시간. 입력이 끊기면 멈춘다
 
 
 ## 서버 전용: add_child 전에 호출한다.
@@ -78,6 +70,14 @@ func command_repair(tower: Tower) -> void:
 	_set_path(tower.position)
 
 
+## 조종 입력. 움직이기 시작하면 수리 명령은 취소된다.
+func drive(dir: Vector2) -> void:
+	_drive = dir.limit_length(1.0)
+	_drive_age = 0.0
+	if _drive != Vector2.ZERO and _order != Order.IDLE:
+		command_stop()
+
+
 func command_stop() -> void:
 	_order = Order.IDLE
 	_repair_target = null
@@ -102,6 +102,17 @@ func _physics_process(delta: float) -> void:
 		_drone_process(delta)
 		return
 	var fx := Vector2.ZERO
+
+	_drive_age += delta
+	if _drive_age > DRIVE_TIMEOUT:
+		_drive = Vector2.ZERO
+	if _drive != Vector2.ZERO:
+		var speed: float = Balance.WORKER["speed"] * (1.0 + Upgrades.mod(owner_peer, "worker_speed"))
+		_move_with_collision(_drive * speed * delta)
+		facing = _drive.angle()
+		if repair_fx != Vector2.ZERO:
+			repair_fx = Vector2.ZERO
+		return
 
 	if _order == Order.REPAIR:
 		if not is_instance_valid(_repair_target) or not _repair_target.is_alive():
@@ -132,6 +143,29 @@ func _physics_process(delta: float) -> void:
 
 	if repair_fx != fx:
 		repair_fx = fx
+
+
+## 바위·막는 건물에 부딪히면 그 축으로는 멈춘다 (벽을 따라 미끄러진다).
+func _move_with_collision(step: Vector2) -> void:
+	var p := position
+	p.x += step.x
+	if not _fits(p):
+		p.x = position.x
+	p.y += step.y
+	if not _fits(p):
+		p.y = position.y
+	position = p
+
+
+## 몸(반지름 r 정사각형)의 네 귀퉁이가 모두 걸을 수 있는 칸에 있는지.
+## 이미 겹쳐 있던 칸은 봐준다 (발밑에 벽이 지어져 갇히지 않게).
+func _fits(p: Vector2) -> bool:
+	var r: float = Balance.WORKER["radius"]
+	for corner in [Vector2(-r, -r), Vector2(r, -r), Vector2(-r, r), Vector2(r, r)]:
+		var cell := _grid.pos_to_cell(p + corner)
+		if not _grid.is_walkable(cell) and cell != _grid.pos_to_cell(position + corner):
+			return false
+	return true
 
 
 ## 드론: 주인의 건물 중 HP 비율이 가장 낮은 것으로 곧장 날아가 수리한다 (지형 무시).
@@ -171,32 +205,3 @@ func _weakest_building() -> Tower:
 			best_ratio = ratio
 			best = t
 	return best
-
-
-# ---------------------------------------------------------------- 그리기
-
-func _draw() -> void:
-	var r: float = Balance.WORKER["radius"]
-	var color_idx: int = Net.players.get(owner_peer, {}).get("color", 0)
-	var color: Color = Balance.PLAYER_COLORS[color_idx]
-	if is_drone():
-		var d: float = Balance.DRONE["radius"]
-		draw_colored_polygon(PackedVector2Array([Vector2(0, -d), Vector2(d, 0), Vector2(0, d), Vector2(-d, 0)]), color)
-		if repair_fx != Vector2.ZERO:
-			draw_line(Vector2.ZERO, repair_fx, Color(0.4, 1.0, 0.5, 0.7), 1.5)
-		return
-	if selected:
-		draw_arc(Vector2.ZERO, r + 5.0, 0.0, TAU, 32, Color(0.3, 1.0, 0.4), 2.0)
-	draw_circle(Vector2.ZERO, r, color)
-	draw_arc(Vector2.ZERO, r, 0.0, TAU, 32, Color(1, 1, 1, 0.8), 1.5)
-	var dir := Vector2.from_angle(facing)
-	draw_line(Vector2.ZERO, dir * (r + 4.0), Color(1, 1, 1, 0.9), 3.0)
-	if repair_fx != Vector2.ZERO:
-		# 수리 이펙트: 깜빡이는 초록 선
-		var a := 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.02)
-		draw_line(dir * r, repair_fx, Color(0.4, 1.0, 0.5, a), 2.0)
-
-
-func _process(_delta: float) -> void:
-	if repair_fx != Vector2.ZERO:
-		queue_redraw()

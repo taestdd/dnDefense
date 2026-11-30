@@ -2,6 +2,7 @@ class_name Enemy
 extends Node2D
 ## 적 유닛. 이동·공격·피격 로직은 서버에서만 돈다.
 ## 위치·체력·종류·땅속 상태는 enemy.tscn 의 MultiplayerSynchronizer 가 클라이언트로 복제한다.
+## 모습은 EnemyView3D 가 3D로 그린다 (공격 이펙트는 attack_fx_* 를 읽는다).
 ##
 ## 기본 동작: 코어까지 가장 싼 경로를 따라가다가 막는 건물이 있으면 부순다.
 ##   근접   — 바로 앞 칸의 건물을 때린다
@@ -12,10 +13,7 @@ extends Node2D
 ## 어픽스: GameState.affixes 에 따라 분노/신속/분열/장갑/도약/방해/떼거리/재생
 
 var type_id := "runner"
-var hp := 40.0:
-	set(value):
-		hp = value
-		queue_redraw()
+var hp := 40.0
 var max_hp := 40.0
 var burrowed := false:   # 땅속 이동 중 (보스 기믹)
 	set(value):
@@ -39,8 +37,9 @@ var _leapt := false
 var _summon_timer := 0.0
 var _relocated := false
 var _relocate_timer := 0.0
-var _fx_target := Vector2.ZERO
-var _fx_time := 0.0
+## 로컬 전용 (모든 피어): 마지막 공격 — 3D 화면이 공격 동작·탄도선을 그리는 데 쓴다
+var attack_fx_target := Vector2.ZERO   # 맞은 곳의 상대 위치
+var attack_fx_msec := -100000          # 공격한 시각 (Time.get_ticks_msec)
 
 
 ## 서버 전용: add_child 전에 호출한다.
@@ -90,10 +89,6 @@ func chill(ratio: float, seconds: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _fx_time > 0.0:
-		_fx_time -= delta
-		if _fx_time <= 0.0:
-			queue_redraw()
 	if not multiplayer.is_server() or _dead or not GameState.running:
 		return
 	var d := data()
@@ -313,26 +308,5 @@ func _repath() -> void:
 
 @rpc("authority", "call_local", "unreliable")
 func _shot_fx(target_pos: Vector2) -> void:
-	if data().get("attack_range", 0.0) <= 0.0 and not is_boss():
-		return   # 일반 근접 공격은 이펙트 생략
-	_fx_target = target_pos - position
-	_fx_time = 0.12
-	queue_redraw()
-
-
-func _draw() -> void:
-	var d := data()
-	var r: float = d["radius"]
-	var color: Color = d["color"]
-	if is_boss():
-		draw_circle(Vector2.ZERO, r + 3.0, Color(color, 0.3))
-	draw_circle(Vector2.ZERO, r, color)
-	if d.get("attack_range", 0.0) > 0.0:
-		draw_circle(Vector2.ZERO, r * 0.4, Color(0.2, 0.1, 0.0))
-	if max_hp > 0.0 and hp < max_hp:
-		var w := maxf(r * 2.0, 16.0)
-		var bar := Rect2(-w * 0.5, -r - 6.0, w, 3.0)
-		draw_rect(bar, Color(0, 0, 0, 0.6))
-		draw_rect(Rect2(bar.position, Vector2(w * clampf(hp / max_hp, 0.0, 1.0), 3.0)), Color(0.4, 1.0, 0.4))
-	if _fx_time > 0.0:
-		draw_line(Vector2.ZERO, _fx_target, Color(1.0, 0.6, 0.2), 2.0 if not is_boss() else 5.0)
+	attack_fx_target = target_pos - position
+	attack_fx_msec = Time.get_ticks_msec()

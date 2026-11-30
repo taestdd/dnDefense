@@ -5,7 +5,6 @@ extends CanvasLayer
 signal leave_pressed
 
 var _selected := ""
-var _unit_count := 0
 var _info := Label.new()
 var _help := Label.new()
 var _players := Label.new()
@@ -29,6 +28,7 @@ const STATUS_COLOR := [
 
 
 func _ready() -> void:
+	add_to_group("modal_ui")
 	var top := HBoxContainer.new()
 	top.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	top.offset_left = 16
@@ -189,10 +189,6 @@ func set_selected(type_id: String) -> void:
 	_selected = type_id
 
 
-func set_unit_count(count: int) -> void:
-	_unit_count = count
-
-
 func _process(delta: float) -> void:
 	if not visible:
 		return
@@ -223,11 +219,9 @@ func _process(delta: float) -> void:
 		parts.append("%s[%s] %s %dG" % [mark, OS.get_keycode_string(t["key"]), t["name"], t["cost"]])
 	var hint := ""
 	if _selected != "":
-		hint = "좌클릭: 건설 (Shift 연속) · 우클릭/ESC: 취소 · 입구를 완전히 막아도 됩니다"
-	elif _unit_count > 0:
-		hint = "일꾼 %d기 선택 · 우클릭: 이동 / 건물 우클릭: 수리 · S: 정지" % _unit_count
+		hint = "좌클릭: 조준한 칸에 건설 (Shift 연속) · 우클릭/ESC: 취소 · 입구를 완전히 막아도 됩니다"
 	else:
-		hint = "일꾼을 클릭해서 선택하세요"
+		hint = "WASD: 이동 · 마우스: 시점 · 건물 조준 후 좌클릭/F: 수리 · Alt/ESC: 마우스 커서"
 	_help.text = "  ".join(parts) + "\n" + hint
 
 	var names: PackedStringArray = []
@@ -267,6 +261,11 @@ func _update_boss_bar() -> void:
 	_boss_bar.max_value = boss.max_hp
 	_boss_bar.value = boss.hp
 	_boss_label.text = "%s  %d / %d%s" % [boss.data()["name"], ceili(boss.hp), ceili(boss.max_hp), "  (이동 중)" if boss.burrowed else ""]
+
+
+## 마우스 커서가 필요한 창이 떠 있는지 (게임 종료 패널)
+func is_open() -> bool:
+	return visible and _over.visible
 
 
 func _on_game_over(victory: bool) -> void:

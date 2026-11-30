@@ -2,22 +2,20 @@ class_name GameWorld
 extends Node2D
 ## 인게임 월드: 입력 → 서버에 요청 → 서버가 검증 → 모든 피어에 반영.
 ##
-## 조작
-##   좌클릭/드래그   내 일꾼 선택 (Shift: 추가 선택)
-##   우클릭          땅: 이동 / 건물: 수리
-##   S               정지
-##   1, 2, 3         건설 모드 (벽·포탑·함정) → 좌클릭으로 건설 (Shift: 연속 건설)
+## 조작 (3인칭 — 이동·카메라는 WorldView3D 가 처리하고 나머지를 여기로 넘긴다)
+##   WASD            내 일꾼 이동 (서버에 request_drive)
+##   1, 2, 3         건설 모드 (벽·포탑·함정) → 좌클릭으로 조준한 칸에 건설 (Shift: 연속 건설)
+##   좌클릭 / F      조준한 건물 수리 (움직이면 취소)
 ##   ESC / 우클릭    건설 취소
 ##   N               (방장) 준비 시간 건너뛰기
+## 조준 위치는 화면 중앙 조준점이 바닥에 닿는 곳이며, 캐릭터에서 BUILD_REACH 안으로 제한된다.
 
 signal selection_changed(type_id: String)   # 건설 모드 ("" = 선택 모드)
-signal units_selected(count: int)
 signal entrance_status_changed(statuses: Array[int])
 
 ## 입구 상태 (숫자가 클수록 심각)
 enum EntranceStatus { OPEN, SECURE, ATTACKED, DANGER, BREACHED }
 
-const DRAG_THRESHOLD := 6.0
 const FORMATION_SPACING := 20.0
 
 @export var unit_scene: PackedScene
@@ -28,25 +26,24 @@ const FORMATION_SPACING := 20.0
 @onready var _waves: WaveSpawner = $WaveSpawner
 
 var build_type := ""
-var selected_units: Array[Unit] = []
 ## 입구 번호 -> 담당 플레이어 peer id (모든 피어가 같은 규칙으로 계산)
 var entrance_owner: Array[int] = []
 
 var _last_hover := BuildGrid.NO_CELL
 var _hover_timer := 0.0
-var _dragging := false
-var _drag_start := Vector2.ZERO
 var _unit_serial := 0
 var _tower_serial := 0
-var _hover_cost := 0
-var _hover_support := false
+var hover_cost := 0          # 건설 모드: 조준한 칸의 가격 (3D 화면 조준점 옆에 표시)
+var hover_support := false   # 팀원 구역이라 +50%
 var _status_timer := 0.0
 var _status: Array[int] = []          # 입구별 상태 (EntranceStatus)
 var _alert_cooldown: Array[float] = []
 var _round_breached: Dictionary = {}   # 서버 전용: 이번 웨이브에 뚫린 입구
 var _barrage_timers: Dictionary = {}   # 서버 전용: peer -> 남은 시간
 var _blasts: Array = []                # 로컬: 폭발 이펙트
-var _overlay := Node2D.new()   # 드래그 박스, 입구 라벨 (가장 위에 그림)
+var _overlay := Node2D.new()   # 입구 라벨, 폭발 이펙트 (가장 위에 그림)
+## 조준 위치(월드 좌표)를 돌려주는 함수. 3D 화면(WorldView3D)이 카메라 레이로 계산해 넣어 준다.
+var aim_pos_provider := Callable()
 
 
 func _ready() -> void:
@@ -124,6 +121,14 @@ func _sorted_peers() -> Array:
 	return peers
 
 
+func aim_pos() -> Vector2:
+	return aim_pos_provider.call() if aim_pos_provider.is_valid() else get_local_mouse_position()
+
+
+func aim_cell() -> Vector2i:
+	return grid.pos_to_cell(aim_pos())
+
+
 func _process(delta: float) -> void:
 	if not GameState.running or build_type == "":
 		grid.set_hover(BuildGrid.NO_CELL, false, 0.0)
@@ -131,7 +136,7 @@ func _process(delta: float) -> void:
 	else:
 		# 적·유닛이 움직이면 건설 가능 여부가 바뀌므로 주기적으로 다시 계산
 		_hover_timer -= delta
-		var cell := grid.pos_to_cell(get_local_mouse_position())
+		var cell := aim_cell()
 		if cell != _last_hover or _hover_timer <= 0.0:
 			_last_hover = cell
 			_hover_timer = 0.1
@@ -141,10 +146,8 @@ func _process(delta: float) -> void:
 			var placeable := grid.can_build(cell, _occupied_cells()) or can_mount(cell, build_type, me)
 			var ok: bool = placeable and GameState.my_gold() >= cost
 			grid.set_hover(cell, ok, data["range"])
-			_hover_cost = cost
-			_hover_support = cost != int(data["cost"])
-	if _dragging or build_type != "":
-		_overlay.queue_redraw()
+			hover_cost = cost
+			hover_support = cost != int(data["cost"])
 	if multiplayer.is_server() and GameState.running:
 		_server_tick(delta)
 	if not _blasts.is_empty():
@@ -160,55 +163,50 @@ func _process(delta: float) -> void:
 
 # ---------------------------------------------------------------- 입력
 
-func _unhandled_input(event: InputEvent) -> void:
+## 3D 화면이 넘겨주는 입력 (2D 월드는 SubViewport 안에 있어 직접 입력을 받지 않는다).
+## 처리했으면 true.
+func handle_input(event: InputEvent) -> bool:
 	if not GameState.running:
-		return
+		return false
 	var mb := event as InputEventMouseButton
-	if mb:
-		_handle_mouse(mb)
-		return
-	var key := event as InputEventKey
-	if key and key.pressed and not key.echo:
-		_handle_key(key)
-
-
-func _handle_mouse(mb: InputEventMouseButton) -> void:
-	var pos := get_local_mouse_position()
-	if mb.button_index == MOUSE_BUTTON_LEFT:
-		if mb.pressed:
+	if mb and mb.pressed:
+		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if build_type != "":
-				request_build.rpc_id(1, grid.pos_to_cell(pos), build_type)
+				request_build.rpc_id(1, aim_cell(), build_type)
 				if not mb.shift_pressed:
 					_set_build_type("")
 			else:
-				_dragging = true
-				_drag_start = pos
-		elif _dragging:
-			_dragging = false
-			_finish_selection(pos, mb.shift_pressed)
-			_overlay.queue_redraw()
-		get_viewport().set_input_as_handled()
-	elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
-		if build_type != "":
+				_repair_aimed()
+			return true
+		if mb.button_index == MOUSE_BUTTON_RIGHT:
 			_set_build_type("")
-		else:
-			_send_command(Unit.Order.MOVE, pos)   # 서버가 건물 위 클릭이면 수리로 바꾼다
-		get_viewport().set_input_as_handled()
+			return true
+		return false
+	var key := event as InputEventKey
+	if key and key.pressed and not key.echo:
+		return _handle_key(key)
+	return false
 
 
-func _handle_key(key: InputEventKey) -> void:
+func _handle_key(key: InputEventKey) -> bool:
 	match key.keycode:
 		KEY_ESCAPE:
+			if build_type == "":
+				return false   # 건설 중이 아니면 3D 화면이 마우스 풀기에 쓴다
 			_set_build_type("")
-		KEY_S:
-			_send_command(Unit.Order.IDLE, Vector2.ZERO)
+			return true
+		KEY_F:
+			_repair_aimed()
+			return true
 		KEY_N:
 			if multiplayer.is_server():
 				_waves.skip_prep()
-		_:
-			for type_id in Balance.TOWERS:
-				if Balance.TOWERS[type_id]["key"] == key.keycode:
-					_set_build_type(type_id)
+			return true
+	for type_id in Balance.TOWERS:
+		if Balance.TOWERS[type_id]["key"] == key.keycode:
+			_set_build_type(type_id)
+			return true
+	return false
 
 
 func _set_build_type(type_id: String) -> void:
@@ -219,42 +217,26 @@ func _set_build_type(type_id: String) -> void:
 	selection_changed.emit(build_type)
 
 
-func _finish_selection(end: Vector2, additive: bool) -> void:
-	var picked: Array[Unit] = []
-	if _drag_start.distance_to(end) < DRAG_THRESHOLD:
-		# 클릭: 가장 가까운 내 일꾼 하나
-		var best: Unit = null
-		var best_d := INF
-		for u in _my_units():
-			var d := u.position.distance_to(end)
-			if d <= float(Balance.WORKER["radius"]) + 6.0 and d < best_d:
-				best_d = d
-				best = u
-		if best:
-			picked.append(best)
-	else:
-		var rect := Rect2(_drag_start, end - _drag_start).abs()
-		for u in _my_units():
-			if rect.has_point(u.position):
-				picked.append(u)
-
-	if not additive:
-		for u in _alive_selection():
-			u.selected = false
-		selected_units.clear()
-	for u in picked:
-		if not selected_units.has(u):
-			u.selected = true
-			selected_units.append(u)
-	units_selected.emit(selected_units.size())
+## 조준한 칸에 수리할 수 있는 건물이 있으면 내 일꾼에게 수리 명령
+func _repair_aimed() -> void:
+	var me := my_worker()
+	var tower: Tower = grid.towers.get(aim_cell())
+	if me and tower and tower.max_hp > 0.0:
+		request_command.rpc_id(1, PackedStringArray([me.name]), Unit.Order.MOVE, tower.position)
 
 
-func _send_command(order: Unit.Order, target: Vector2) -> void:
-	var names := PackedStringArray()
-	for u in _alive_selection():
-		names.append(u.name)
-	if not names.is_empty():
-		request_command.rpc_id(1, names, order, target)
+## 내가 조종하는 일꾼 (아직 스폰 전이면 null)
+func my_worker() -> Unit:
+	var mine := _my_units()
+	return mine[0] if not mine.is_empty() else null
+
+
+func _worker_of(peer: int) -> Unit:
+	for node in get_tree().get_nodes_in_group("units"):
+		var u := node as Unit
+		if u and u.owner_peer == peer and not u.is_drone():
+			return u
+	return null
 
 
 func _draw_overlay() -> void:
@@ -268,18 +250,10 @@ func _draw_overlay() -> void:
 			label += " ⚠" if Time.get_ticks_msec() % 600 < 300 else ""
 		var offset := Vector2(-20, -14) if p.y > grid.core_center().y or absf(p.x - grid.core_center().x) > 100.0 else Vector2(-20, 30)
 		_overlay.draw_string(font, p + offset, label, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Balance.PLAYER_COLORS[color_idx])
-	if build_type != "" and grid._hover_cell != BuildGrid.NO_CELL:
-		var text := "%dG" % _hover_cost + (" (지원 +50%)" if _hover_support else "")
-		_overlay.draw_string(font, get_local_mouse_position() + Vector2(14, -8), text,
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(1, 0.9, 0.5) if _hover_support else Color.WHITE)
 	for b in _blasts:
 		var a: float = b["time"] / 0.4
 		_overlay.draw_circle(b["pos"], b["radius"], Color(1.0, 0.6, 0.2, 0.35 * a))
 		_overlay.draw_arc(b["pos"], b["radius"], 0.0, TAU, 32, Color(1.0, 0.8, 0.3, a), 2.0)
-	if _dragging:
-		var rect := Rect2(_drag_start, get_local_mouse_position() - _drag_start).abs()
-		_overlay.draw_rect(rect, Color(0.3, 1.0, 0.4, 0.12))
-		_overlay.draw_rect(rect, Color(0.3, 1.0, 0.4, 0.8), false, 1.0)
 
 
 # ---------------------------------------------------------------- 입구 상태
@@ -335,15 +309,6 @@ func _my_units() -> Array[Unit]:
 		if u and u.is_mine() and not u.is_drone():
 			result.append(u)
 	return result
-
-
-func _alive_selection() -> Array[Unit]:
-	var alive: Array[Unit] = []
-	for u in selected_units:
-		if is_instance_valid(u):
-			alive.append(u)
-	selected_units = alive
-	return alive
 
 
 ## 건설할 수 없는 칸: 적과 일꾼이 서 있는 칸
@@ -478,6 +443,10 @@ func request_build(cell: Vector2i, type_id: String) -> void:
 	if not Balance.TOWERS.has(type_id):
 		return
 	var peer := _sender()
+	var worker := _worker_of(peer)
+	# 3인칭: 캐릭터 가까이에만 지을 수 있다 (조준은 칸 단위라 반 칸 + 지연 여유를 둔다)
+	if worker == null or worker.position.distance_to(grid.cell_to_pos(cell)) > Balance.BUILD_REACH + Balance.CELL_SIZE:
+		return
 	if can_mount(cell, type_id, peer):
 		var mount_cost := build_cost(cell, type_id, peer)
 		if GameState.try_spend(peer, mount_cost):
@@ -492,6 +461,16 @@ func request_build(cell: Vector2i, type_id: String) -> void:
 	Playtest.built(peer, type_id, cost, zone_owner(cell), false)
 	_tower_serial += 1
 	_apply_build.rpc(_tower_serial, cell, type_id, peer)
+
+
+## 조종 입력 (매 물리 프레임). 보낸 사람의 일꾼만 움직인다.
+@rpc("any_peer", "call_local", "unreliable_ordered")
+func request_drive(dir: Vector2) -> void:
+	if not multiplayer.is_server() or not GameState.running:
+		return
+	var worker := _worker_of(_sender())
+	if worker:
+		worker.drive(dir)
 
 
 ## 일꾼 명령. 보낸 사람이 소유한 일꾼에만 적용한다.

@@ -1,6 +1,7 @@
 class_name BuildGrid
 extends Node2D
-## 맵 그리드: 지형 로드, 경로 탐색, 건설 가능 판정, 바닥과 미리보기 그리기.
+## 맵 그리드: 지형 로드, 경로 탐색, 건설 가능 판정, 바닥 표시(구역색·격자선·경로·미리보기) 그리기.
+## 바닥·바위·코어 자체는 WorldView3D 가 3D로 그린다.
 ## 모든 피어가 같은 데이터를 갖고 각자 계산한다. 건설·파괴 확정은 서버만 한다.
 ##
 ## 경로 탐색은 두 벌이다.
@@ -12,11 +13,8 @@ signal grid_changed
 const CELL := Balance.CELL_SIZE
 const NO_CELL := Vector2i(-1, -1)
 
-const COLOR_FLOOR := Color(0.15, 0.17, 0.19)
-const COLOR_ROCK := Color(0.33, 0.28, 0.23)
 const COLOR_LINE := Color(1, 1, 1, 0.04)
 const COLOR_SPAWN := Color(0.85, 0.3, 0.3, 0.55)
-const COLOR_CORE := Color(0.3, 0.75, 1.0)
 const COLOR_PATH := Color(1.0, 0.85, 0.3, 0.25)
 const COLOR_OK := Color(0.3, 1.0, 0.4, 0.35)
 const COLOR_BAD := Color(1.0, 0.25, 0.25, 0.35)
@@ -110,6 +108,21 @@ func _compute_zones() -> void:
 
 func _is_floor(cell: Vector2i) -> bool:
 	return _enemy_astar.is_in_boundsv(cell) and not _rocks.has(cell)
+
+
+func is_rock(cell: Vector2i) -> bool:
+	return _rocks.has(cell)
+
+
+func rock_cells() -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	cells.assign(_rocks.keys())
+	return cells
+
+
+## 일꾼이 걸어 들어갈 수 있는 칸 (바위·막는 건물·맵 밖이 아님)
+func is_walkable(cell: Vector2i) -> bool:
+	return _unit_astar.is_in_boundsv(cell) and not _unit_astar.is_point_solid(cell)
 
 
 func is_inner(cell: Vector2i) -> bool:
@@ -300,9 +313,6 @@ func _refresh_preview() -> void:
 
 func _draw() -> void:
 	var cs := Vector2(CELL, CELL)
-	draw_rect(Rect2(Vector2.ZERO, Vector2(size) * CELL), COLOR_FLOOR)
-	for cell in _rocks:
-		draw_rect(Rect2(Vector2(cell) * CELL, cs), COLOR_ROCK)
 	if not zone_colors.is_empty():
 		for cell in zone_of:
 			var z: int = zone_of[cell]
@@ -317,8 +327,6 @@ func _draw() -> void:
 		draw_line(Vector2(0, y * CELL), Vector2(size.x * CELL, y * CELL), COLOR_LINE)
 	for s in spawns:
 		draw_rect(Rect2(Vector2(s) * CELL, cs), COLOR_SPAWN)
-	for c in core_cells:
-		draw_rect(Rect2(Vector2(c) * CELL, cs), COLOR_CORE)
 
 	# 적이 지나갈 예상 경로
 	for path in _preview_paths:
