@@ -6,6 +6,9 @@ extends BodyAgent
 ## MultiplayerSynchronizer 가 복제한다. 모습은 WorldView3D 가 3D로 그린다.
 ## 몸 충돌(BodyAgent): 일꾼은 몸으로 길을 막을 수 있다. 다치지는 않지만 더 무거운 적에게는 밀려난다.
 ## 드론은 지형과 몸을 무시하고 날아다닌다.
+## 피격: 앞을 막고 있으면 적에게 맞는다 (통나무를 들고 있으면 통나무가 대신). HP 0이면
+##   stun_sec 동안 기절 — 통나무를 놓치고, 조종·건설·수리를 못 하고, 몸 충돌이 꺼져 적이 지나간다.
+##   깨면 HP 가득. 안 맞은 지 regen_delay 가 지나면 조금씩 찬다.
 
 enum Order { IDLE, MOVE, REPAIR }
 
@@ -18,6 +21,9 @@ var kind := "worker"
 # 계속 복제
 var facing := 0.0
 var repair_fx := Vector2.ZERO   # 수리 중인 건물의 상대 위치 (0 = 수리 안 함)
+var hp: float = Balance.WORKER["hp"]
+var max_hp: float = Balance.WORKER["hp"]
+var stunned := false
 
 var _grid: BuildGrid
 var _order := Order.IDLE
@@ -29,6 +35,8 @@ var _drive := Vector2.ZERO  # 서버 전용: 조종 입력 (길이 0~1, 월드 �
 var _drive_age := 0.0       # 마지막 입력 이후 시간. 입력이 끊기면 멈춘다
 var _face := 0.0            # 서버 전용: 플레이어 카메라가 보는 방향 (통나무를 들면 이쪽을 본다)
 var carrying: LogProp       # 서버 전용: 들고 있는 통나무
+var _stun_left := 0.0       # 서버 전용
+var _since_hit := 999.0     # 서버 전용
 
 
 ## 서버 전용: add_child 전에 호출한다.
@@ -92,6 +100,8 @@ func command_repair(tower: Tower) -> void:
 
 ## 조종 입력 (이동 방향, 카메라가 보는 방향). 움직이기 시작하면 수리 명령은 취소된다.
 func drive(dir: Vector2, face: float) -> void:
+	if stunned:
+		return
 	_drive = dir.limit_length(1.0)
 	_face = face
 	_drive_age = 0.0
@@ -126,6 +136,14 @@ func _physics_process(delta: float) -> void:
 	if is_drone():
 		_drone_process(delta)
 		return
+	if stunned:
+		_stun_left -= delta
+		if _stun_left > 0.0:
+			return
+		_wake()
+	_since_hit += delta
+	if _since_hit > float(Balance.WORKER["regen_delay"]) and hp < max_hp:
+		hp = minf(max_hp, hp + float(Balance.WORKER["regen_per_sec"]) * delta)
 	var fx := Vector2.ZERO
 	var speed: float = Balance.WORKER["speed"] * (1.0 + Upgrades.mod(owner_peer, "worker_speed"))
 
@@ -180,6 +198,36 @@ func _physics_process(delta: float) -> void:
 
 	if repair_fx != fx:
 		repair_fx = fx
+
+
+## 서버 전용: 적에게 맞는다. 0이 되면 기절.
+func take_damage(amount: float) -> void:
+	if stunned or is_drone():
+		return
+	_since_hit = 0.0
+	hp = maxf(0.0, hp - amount)
+	if hp <= 0.0:
+		_stun()
+
+
+func _stun() -> void:
+	stunned = true
+	_stun_left = Balance.WORKER["stun_sec"]
+	_drop_carried()
+	command_stop()
+	_drive = Vector2.ZERO
+	repair_fx = Vector2.ZERO
+	set_ghost(true)   # 쓰러진 몸은 길을 막지 않는다
+	var world := Upgrades.world as GameWorld
+	if world:
+		GameState.announce("%s 기절했다! (%d초)" % [Balance.josa(world.player_name(owner_peer), "이", "가"), int(Balance.WORKER["stun_sec"])])
+
+
+func _wake() -> void:
+	stunned = false
+	hp = max_hp
+	set_ghost(false)
+	teleport(position)
 
 
 ## 드론: 주인의 건물 중 HP 비율이 가장 낮은 것으로 곧장 날아가 수리한다 (지형 무시).

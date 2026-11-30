@@ -511,7 +511,7 @@ func request_build(cell: Vector2i, type_id: String) -> void:
 	var peer := _sender()
 	var worker := _worker_of(peer)
 	# 3인칭: 캐릭터 가까이에만 지을 수 있다 (조준은 칸 단위라 반 칸 + 지연 여유를 둔다)
-	if worker == null or worker.position.distance_to(grid.cell_to_pos(cell)) > Balance.BUILD_REACH + Balance.CELL_SIZE:
+	if worker == null or worker.stunned or worker.position.distance_to(grid.cell_to_pos(cell)) > Balance.BUILD_REACH + Balance.CELL_SIZE:
 		return
 	if can_mount(cell, type_id, peer):
 		var mount_cost := build_cost(cell, type_id, peer)
@@ -545,7 +545,7 @@ func request_grab() -> void:
 	if not multiplayer.is_server() or not GameState.running:
 		return
 	var worker := _worker_of(_sender())
-	if worker == null:
+	if worker == null or worker.stunned:
 		return
 	if worker.carrying:
 		worker.carrying.release()
@@ -558,7 +558,7 @@ func request_grab() -> void:
 ## E 를 누르면 들 통나무: 아무도 안 든 것 중 가장 가까운 것 (grab_dist 안).
 ## 서버 판정과 화면 표시(강조·안내 문구)가 같은 함수를 쓴다.
 func grabbable_log(worker: Unit) -> LogProp:
-	if worker == null:
+	if worker == null or worker.stunned:
 		return null
 	var best: LogProp = null
 	var best_d: float = Balance.LOG["grab_dist"]
@@ -588,7 +588,7 @@ func request_command(unit_names: PackedStringArray, order: int, target: Vector2)
 	var units: Array[Unit] = []
 	for unit_name in unit_names:
 		var u := _units.get_node_or_null(NodePath(unit_name)) as Unit
-		if u and u.owner_peer == peer:
+		if u and u.owner_peer == peer and not u.stunned:
 			units.append(u)
 	var tower: Tower = grid.towers.get(grid.pos_to_cell(target))
 	for i in units.size():

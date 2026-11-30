@@ -12,8 +12,9 @@ extends BodyAgent
 ## 상태 이상: 함정(이속 감소), 냉각탄(이속·공속 감소)
 ## 어픽스: GameState.affixes 에 따라 분노/신속/분열/장갑/도약/방해/떼거리/재생
 ## 몸 충돌(BodyAgent): 적끼리, 일꾼과 부딪히고 무게(mass)만큼 밀친다. 일꾼이 몸으로 막고 있으면
-##   공격하지 않고 밀고 들어온다 — 일꾼보다 무겁거나 여럿이 함께 밀면 밀려난다.
-## 통나무: 처음엔 밀고 들어오다가, 밀어도 안 움직이면(양끝이 벽에 걸림 등) 때려서 부순다.
+##   밀면서 때린다 — 일꾼보다 무겁거나 여럿이 함께 밀면 밀려난다. 일꾼은 HP 0이면 기절한다.
+## 접촉 공격: 가는 쪽에 닿은 통나무·일꾼은 바로 때리고, 앞을 막은 벽은 막혀서 느려지면 바로 때린다
+##   (경로가 그 벽을 지나지 않아도). 통나무를 든 일꾼을 때리면 통나무가 대신 맞는다.
 
 var type_id := "runner"
 var hp := 40.0
@@ -43,7 +44,6 @@ var _leapt := false
 var _summon_timer := 0.0
 var _relocated := false
 var _relocate_timer := 0.0
-var _log_stuck := 0.0   # 앞을 막은 통나무를 밀어도 안 움직인 시간
 ## 로컬 전용 (모든 피어): 마지막 공격 — 3D 화면이 공격 동작·탄도선을 그리는 데 쓴다
 var attack_fx_target := Vector2.ZERO   # 맞은 곳의 상대 위치
 var attack_fx_msec := -100000          # 공격한 시각 (Time.get_ticks_msec)
@@ -174,7 +174,7 @@ func _physics_process(delta: float) -> void:
 	var to := target - position
 	if to.length() < ARRIVE_DIST:
 		_index += 1
-	if _hit_stuck_log(to, delta):
+	if _hit_contact(to):
 		return
 	# 감속은 마지막 점에서만: 중간 점마다 감속하면 무리 속에서 밀 힘이 거의 안 나와 뭉쳐 멈춘다
 	var spd := _speed()
@@ -198,23 +198,52 @@ func _skip_passed_points() -> void:
 			break
 
 
-## 가려는 쪽(to)을 통나무가 막고 있고 밀어도 안 움직이면 그 통나무를 때린다.
-## 계속 밀고 있으므로 통나무가 풀려 움직이기 시작하면 다시 밀고 지나간다.
-func _hit_stuck_log(to: Vector2, delta: float) -> bool:
-	var blocking := _log_ahead(to)
-	if blocking == null or linear_velocity.length() > _speed() * 0.3:
-		_log_stuck = 0.0
-		return false
-	_log_stuck += delta
-	if _log_stuck < float(Balance.LOG["stuck_attack_after"]):
+## 가려는 쪽(to)에 닿은 통나무·일꾼·벽을 바로 때린다. 때리면서도 계속 민다.
+func _hit_contact(to: Vector2) -> bool:
+	var victim: Node2D = _contact_target(to)
+	if victim == null:
 		return false
 	steer(to.normalized() * _speed())
 	if _attack_cd <= 0.0:
 		_attack_cd = _attack_interval()
-		var hit := blocking.closest_point(position)
-		blocking.take_damage(data()["building_damage"] * GameState.affix_value("building_damage"))
-		_shot_fx.rpc(hit)
+		var dmg: float = data()["building_damage"] * GameState.affix_value("building_damage")
+		if victim is Tower:
+			_attack(victim)
+		elif victim is LogProp:
+			var lg := victim as LogProp
+			var hit := lg.closest_point(position)
+			lg.take_damage(dmg)
+			_shot_fx.rpc(hit)
+		elif victim is Unit:
+			var u := victim as Unit
+			if u.carrying:   # 들고 있는 통나무가 대신 맞는다
+				u.carrying.take_damage(dmg)
+			else:
+				u.take_damage(dmg)
+			_shot_fx.rpc(u.position)
 	return true
+
+
+## 때릴 대상: 통나무 → 일꾼 → (막혀서 느려졌으면) 앞을 막은 벽
+func _contact_target(to: Vector2) -> Node2D:
+	var lg := _log_ahead(to)
+	if lg:
+		return lg
+	var dir := to.normalized()
+	var reach := body_radius() + float(Balance.WORKER["radius"]) + 4.0
+	for node in get_tree().get_nodes_in_group("units"):
+		var u := node as Unit
+		if u.is_drone() or u.stunned:
+			continue
+		var off := u.position - position
+		if off.length() <= reach and off.normalized().dot(dir) > 0.3:
+			return u
+	if linear_velocity.length() < _speed() * 0.5:
+		var probe := position + dir * (body_radius() + 6.0)
+		var wall := _grid.blocker_at(_grid.pos_to_cell(probe))
+		if wall:
+			return wall
+	return null
 
 
 ## 몸에 닿아 있고 가려는 쪽에 있는 통나무

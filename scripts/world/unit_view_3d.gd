@@ -12,6 +12,8 @@ var _body: Node3D        # 걸을 때 통통 튀는 부분
 var _beam: MeshInstance3D
 var _walk_phase := 0.0
 var _wrench: Node3D      # 통나무를 들면 숨긴다 (두 손으로 든다)
+var _hp_bar := HpBar3D.new()
+var _stun_label: Label3D
 
 
 func setup(u: Unit) -> void:
@@ -26,6 +28,21 @@ func setup(u: Unit) -> void:
 		_build_worker(color, u)
 		_body.scale = Vector3.ONE * WORKER_SCALE
 	_build_beam()
+	if not u.is_drone():
+		_hp_bar.setup(0.6, 0.06, 1.25 * WORKER_SCALE)
+		add_child(_hp_bar)
+		_stun_label = Label3D.new()
+		_stun_label.text = "기절"
+		_stun_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_stun_label.no_depth_test = true
+		_stun_label.fixed_size = true
+		_stun_label.pixel_size = 0.0015
+		_stun_label.font_size = 32
+		_stun_label.outline_size = 8
+		_stun_label.modulate = Color(1.0, 0.85, 0.3)
+		_stun_label.position.y = 1.0 * WORKER_SCALE
+		_stun_label.visible = false
+		add_child(_stun_label)
 	position = _target_pos()
 	rotation.y = -u.facing
 
@@ -143,7 +160,12 @@ func _target_pos() -> Vector3:
 
 
 ## 네트워크로 받은 위치는 띄엄띄엄 오므로 부드럽게 따라간다.
-func follow(delta: float) -> void:
+func follow(delta: float, camera: Camera3D) -> void:
+	if not unit.is_drone():
+		_hp_bar.update(unit.hp / unit.max_hp, camera, unit.stunned)
+		_stun_label.visible = unit.stunned
+		# 기절하면 옆으로 쓰러진다
+		_body.rotation.z = lerp_angle(_body.rotation.z, (PI * 0.45) if unit.stunned else 0.0, 1.0 - exp(-10.0 * delta))
 	var target := _target_pos()
 	var moved := target.distance_to(position)
 	position = position.lerp(target, 1.0 - exp(-18.0 * delta))

@@ -197,6 +197,11 @@ func _process(delta: float) -> void:
 	var info := "코어 %d/%d    라운드 %d/%d    골드 %d" % [
 		GameState.core_hp, Balance.CORE_HP, GameState.current_round, GameState.total_rounds(),
 		GameState.my_gold()]
+	var me := _world.my_worker() if _world else null
+	if me:
+		info += "    일꾼 HP %d/%d" % [ceili(me.hp), int(me.max_hp)]
+		if me.stunned:
+			info += " (기절!)"
 	match GameState.phase:
 		GameState.Phase.CLASS_PICK:
 			info += "    클래스 선택 %d초" % ceili(GameState.phase_time)

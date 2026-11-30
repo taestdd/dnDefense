@@ -503,7 +503,7 @@ func _sync_units(delta: float) -> void:
 			view.setup(u)
 			add_child(view)
 			_unit_views[u] = view
-		view.follow(delta)
+		view.follow(delta, _camera)
 
 	for e in _enemy_views.keys():
 		if not is_instance_valid(e) or not e.is_inside_tree() or not e.is_alive():
