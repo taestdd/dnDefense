@@ -1,0 +1,46 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="Script" path="res://scripts/world/game.gd" id="2_game"]
+[ext_resource type="Script" path="res://scripts/world/build_grid.gd" id="3_grid"]
+[ext_resource type="Script" path="res://scripts/world/wave_spawner.gd" id="4_waves"]
+[ext_resource type="PackedScene" path="res://scenes/enemy.tscn" id="5_enemy"]
+[ext_resource type="Script" path="res://scripts/ui/hud.gd" id="6_hud"]
+[ext_resource type="Script" path="res://scripts/ui/lobby.gd" id="7_lobby"]
+[ext_resource type="PackedScene" path="res://scenes/unit.tscn" id="8_unit"]
+
+[node name="Main" type="Node"]
+script = ExtResource("1_main")
+
+[node name="World" type="Node2D" parent="."]
+position = Vector2(40, 64)
+script = ExtResource("2_game")
+unit_scene = ExtResource("8_unit")
+
+[node name="Grid" type="Node2D" parent="World"]
+script = ExtResource("3_grid")
+
+[node name="Towers" type="Node2D" parent="World"]
+
+[node name="Enemies" type="Node2D" parent="World"]
+
+[node name="EnemySpawner" type="MultiplayerSpawner" parent="World"]
+_spawnable_scenes = PackedStringArray("res://scenes/enemy.tscn")
+spawn_path = NodePath("../Enemies")
+
+[node name="Units" type="Node2D" parent="World"]
+
+[node name="UnitSpawner" type="MultiplayerSpawner" parent="World"]
+_spawnable_scenes = PackedStringArray("res://scenes/unit.tscn")
+spawn_path = NodePath("../Units")
+
+[node name="WaveSpawner" type="Node" parent="World"]
+script = ExtResource("4_waves")
+enemy_scene = ExtResource("5_enemy")
+
+[node name="HUD" type="CanvasLayer" parent="."]
+script = ExtResource("6_hud")
+
+[node name="Lobby" type="CanvasLayer" parent="."]
+layer = 2
+script = ExtResource("7_lobby")
