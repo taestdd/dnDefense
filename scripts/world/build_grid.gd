@@ -285,6 +285,15 @@ func set_zone_colors(colors: Array[Color]) -> void:
 	queue_redraw()
 
 
+## 건설 미리보기: 조준 중인 칸과 지을 수 있는지 (3D 반투명 미리보기용)
+func hover_cell() -> Vector2i:
+	return _hover_cell
+
+
+func hover_ok() -> bool:
+	return _hover_ok
+
+
 func set_hover(cell: Vector2i, ok: bool, range_px: float) -> void:
 	if cell == _hover_cell and ok == _hover_ok and is_equal_approx(range_px, _hover_range):
 		return

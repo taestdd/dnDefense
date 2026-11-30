@@ -7,6 +7,7 @@ extends Node2D
 ##   벽: HP 보정, 재생 벽, 폭발 잔해, 불굴, 수리 시너지(수리 중 피해 감소)
 ##   포탑: 피해·사거리·공속 보정, 관통탄, 냉각탄 / 벽 위 포대(mounted)
 ##   어픽스 "방해": 공격받은 벽은 잠시 수리 불가
+## 모습은 TowerView3D 가 3D로 그린다 (발사 이펙트는 shot_fx_* 를 읽는다).
 
 const HP_SYNC_INTERVAL := 0.1
 
@@ -26,8 +27,9 @@ var no_repair_until := -INF
 
 var _grid: BuildGrid
 var _cooldown := 0.0
-var _fx_target := Vector2.ZERO
-var _fx_time := 0.0
+## 로컬 전용 (모든 피어): 마지막 발사 — 3D 화면이 포신 방향·반동·탄도선을 그리는 데 쓴다
+var shot_fx_target := Vector2.ZERO   # 맞은 적의 상대 위치
+var shot_fx_msec := -100000
 var _hp_dirty := false
 var _hp_sync_timer := 0.0
 var _destroyed := false
@@ -138,14 +140,9 @@ func repair(amount: float) -> void:
 @rpc("authority", "call_local", "reliable")
 func mount_turret() -> void:
 	mounted = true
-	queue_redraw()
 
 
 func _physics_process(delta: float) -> void:
-	if _fx_time > 0.0:
-		_fx_time -= delta
-		if _fx_time <= 0.0:
-			queue_redraw()
 	if not multiplayer.is_server() or _destroyed:
 		return
 
@@ -232,7 +229,6 @@ func _sync_hp(value: float, p_max: float) -> void:
 		last_hit_sec = _now()
 	hp = value
 	max_hp = p_max
-	queue_redraw()
 
 
 @rpc("authority", "call_local", "reliable")
@@ -244,32 +240,5 @@ func _destroy() -> void:
 
 @rpc("authority", "call_local", "unreliable")
 func _shot_fx(target_pos: Vector2) -> void:
-	_fx_target = target_pos - position
-	_fx_time = 0.08
-	queue_redraw()
-
-
-# ---------------------------------------------------------------- 그리기
-
-func _draw() -> void:
-	var half := Balance.CELL_SIZE * 0.5 - 2.0
-	var rect := Rect2(-half, -half, half * 2.0, half * 2.0)
-	var color_idx: int = Net.players.get(owner_peer, {}).get("color", 0)
-	var owner_color: Color = Balance.PLAYER_COLORS[color_idx]
-	if not blocks():
-		# 함정: 바닥 표시
-		draw_rect(rect.grow(-4.0), Color(data["color"], 0.6))
-		draw_rect(rect.grow(-4.0), owner_color, false, 1.5)
-		return
-	draw_rect(rect, data["color"])
-	draw_rect(rect, owner_color, false, 2.0)
-	if data["damage"] > 0.0 or mounted:
-		draw_circle(Vector2.ZERO, 6.0, Balance.TOWERS["turret"]["color"] if mounted else Color(0.15, 0.12, 0.08))
-	if max_hp > 0.0 and hp < max_hp:
-		var bar := Rect2(-half, -half - 6.0, half * 2.0, 4.0)
-		draw_rect(bar, Color(0, 0, 0, 0.7))
-		var ratio := hp / max_hp
-		var col := Color(0.4, 1.0, 0.4) if ratio > 0.5 else (Color(1.0, 0.8, 0.2) if ratio > 0.25 else Color(1.0, 0.3, 0.2))
-		draw_rect(Rect2(bar.position, Vector2(bar.size.x * ratio, 4.0)), col)
-	if _fx_time > 0.0:
-		draw_line(Vector2.ZERO, _fx_target, Color(1, 1, 0.8), 2.0)
+	shot_fx_target = target_pos - position
+	shot_fx_msec = Time.get_ticks_msec()

@@ -12,8 +12,7 @@ const BURROW_DEPTH := 2.5
 var enemy: Enemy
 var _r := 0.25
 var _model: Node3D        # 공격 시 앞으로 튀어나가고, 걸을 때 흔들리는 부분
-var _hp_root := Node3D.new()
-var _hp_fill: MeshInstance3D
+var _hp_bar := HpBar3D.new()
 var _hp_height := 1.0
 var _tracer := MeshInstance3D.new()
 var _ranged := false
@@ -226,34 +225,10 @@ func _add_boss_ring(color: Color) -> void:
 	add_child(ring)
 
 
-## 체력바: 깎였을 때만 보인다. 매 프레임 카메라를 향하게 돌린다.
 func _build_hp_bar() -> void:
 	var w := maxf(_r * 2.4, 0.5) if not enemy.is_boss() else _r * 3.0
-	var h := 0.07 if not enemy.is_boss() else 0.11
-	var back := _quad(Vector2(w + 0.03, h + 0.03), Color(0, 0, 0, 0.7), 0.0)
-	_hp_root.add_child(back)
-	_hp_fill = _quad(Vector2(w, h), Color(0.4, 1.0, 0.4), 0.002)
-	_hp_root.add_child(_hp_fill)
-	_hp_root.position.y = _hp_height + 0.25
-	_hp_root.visible = false
-	add_child(_hp_root)
-
-
-func _quad(size: Vector2, color: Color, z: float) -> MeshInstance3D:
-	var q := QuadMesh.new()
-	q.size = size
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.no_depth_test = true
-	mat.render_priority = 1
-	mat.albedo_color = color
-	q.material = mat
-	var mi := MeshInstance3D.new()
-	mi.mesh = q
-	mi.position.z = z
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	return mi
+	_hp_bar.setup(w, 0.07 if not enemy.is_boss() else 0.11, _hp_height + 0.25)
+	add_child(_hp_bar)
 
 
 # ---------------------------------------------------------------- 매 프레임
@@ -293,15 +268,7 @@ func follow(delta: float, camera: Camera3D) -> void:
 	visible = _sink < BURROW_DEPTH - 0.01
 
 	# 체력바
-	var ratio := clampf(enemy.hp / enemy.max_hp, 0.0, 1.0) if enemy.max_hp > 0.0 else 1.0
-	_hp_root.visible = ratio < 1.0 and not enemy.burrowed
-	if _hp_root.visible:
-		_hp_root.global_basis = camera.global_basis
-		var w: float = (_hp_fill.mesh as QuadMesh).size.x
-		_hp_fill.scale.x = maxf(ratio, 0.001)
-		_hp_fill.position.x = -w * (1.0 - ratio) * 0.5
-		var col := Color(0.4, 1.0, 0.4) if ratio > 0.5 else (Color(1.0, 0.85, 0.3) if ratio > 0.25 else Color(1.0, 0.35, 0.3))
-		((_hp_fill.mesh as QuadMesh).material as StandardMaterial3D).albedo_color = col
+	_hp_bar.update(enemy.hp / enemy.max_hp if enemy.max_hp > 0.0 else 1.0, camera, enemy.burrowed)
 
 	# 원거리·보스 공격 탄도선
 	_tracer.visible = (_ranged or enemy.is_boss()) and since < TRACER_SEC
@@ -312,7 +279,7 @@ func follow(delta: float, camera: Camera3D) -> void:
 
 ## 적이 사라지면(사망·코어 도달) 바로 지우지 않고 쪼그라들며 사라진다.
 func vanish() -> void:
-	_hp_root.visible = false
+	_hp_bar.visible = false
 	_tracer.visible = false
 	var tw := create_tween()
 	tw.tween_property(_model, "scale", Vector3(1.3, 0.05, 1.3), 0.25).set_ease(Tween.EASE_IN)

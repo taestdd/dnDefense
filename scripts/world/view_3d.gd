@@ -4,8 +4,8 @@ extends Node3D
 ##
 ## 게임 로직은 여전히 2D 월드(GameWorld, 픽셀 좌표)에서 돈다. 이 노드는 그걸 3D로 보여주고 입력을 넘겨준다.
 ##   2D 좌표 (x, y) px  ↔  3D 좌표 (x / CELL, 높이, y / CELL)   — 1칸 = 1m
-## 아직 3D로 옮기지 않은 것(포탑·경로선·구역색)은 2D 월드를 SubViewport 에 그려
-## 바닥 바로 위 평면에 텍스처로 붙인다. 하나씩 3D로 옮기면서 이 평면에서 빠진다.
+## 바닥에 깔리는 표시(구역색·격자선·적 예상 경로·건설 칸·사거리·입구 이름·폭발)는
+## 2D 월드를 SubViewport 에 그려 바닥 바로 위 평면에 텍스처로 붙인다.
 ##
 ## 조작 (3인칭)
 ##   WASD / 방향키   이동 (카메라 방향 기준)        마우스       시점 회전
@@ -55,6 +55,9 @@ var _crystal: MeshInstance3D
 var _time := 0.0
 var _unit_views: Dictionary = {}  # Unit -> UnitView3D
 var _enemy_views: Dictionary = {} # Enemy -> EnemyView3D
+var _tower_views: Dictionary = {} # Tower -> TowerView3D
+var _ghost := MeshInstance3D.new()  # 건설 미리보기 (조준한 칸에 반투명 건물)
+var _ghost_mat := StandardMaterial3D.new()
 var _ui := CanvasLayer.new()
 var _crosshair := Control.new()
 
@@ -111,6 +114,7 @@ func setup(game_world: GameWorld, viewport: SubViewport) -> void:
 	_build_core()
 	_build_overlay(viewport)
 	_build_ui()
+	_build_ghost()
 	_camera.fov = CAM_FOV
 	_camera.current = true
 	add_child(_camera)
@@ -120,6 +124,10 @@ func setup(game_world: GameWorld, viewport: SubViewport) -> void:
 
 func _exit_tree() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	# 게임을 시작하지 않고 나가면 setup 에서 붙이지 못한 노드가 남는다
+	for n: Node in [_camera, _rocks, _crosshair, _ui, _ghost]:
+		if is_instance_valid(n) and n.get_parent() == null:
+			n.free()
 
 
 ## 조준 위치 (2D 월드 좌표, px). 내 캐릭터에서 BUILD_REACH 안으로 당긴다.
@@ -296,6 +304,29 @@ func _build_overlay(viewport: SubViewport) -> void:
 
 
 
+func _build_ghost() -> void:
+	var box := BoxMesh.new()
+	_ghost_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ghost_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	box.material = _ghost_mat
+	_ghost.mesh = box
+	_ghost.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_ghost.visible = false
+	add_child(_ghost)
+
+
+func _update_ghost() -> void:
+	var cell := grid.hover_cell()
+	_ghost.visible = world.build_type != "" and cell != BuildGrid.NO_CELL
+	if not _ghost.visible:
+		return
+	var h := {"wall": TowerView3D.WALL_HEIGHT, "turret": TowerView3D.TURRET_BASE_HEIGHT + 0.4, "trap": 0.12}.get(world.build_type, 1.0) as float
+	(_ghost.mesh as BoxMesh).size = Vector3(0.96, h, 0.96)
+	_ghost.position = Vector3(cell.x + 0.5, h * 0.5, cell.y + 0.5)
+	var ok := grid.hover_ok()
+	_ghost_mat.albedo_color = Color(0.3, 1.0, 0.4, 0.35) if ok else Color(1.0, 0.25, 0.25, 0.35)
+
+
 func _build_ui() -> void:
 	_ui.layer = 1
 	add_child(_ui)
@@ -365,6 +396,8 @@ func _process(delta: float) -> void:
 	_update_mouse_mode()
 	_sync_units(delta)
 	_update_camera(delta)
+	_sync_towers(delta)
+	_update_ghost()
 	_crosshair.queue_redraw()
 
 
@@ -479,3 +512,21 @@ func _sync_units(delta: float) -> void:
 		_enemy_views[e] = ev
 	for e in _enemy_views:
 		_enemy_views[e].follow(delta, _camera)
+
+
+# ---------------------------------------------------------------- 건물
+
+func _sync_towers(delta: float) -> void:
+	for t in _tower_views.keys():
+		if not is_instance_valid(t) or not t.is_inside_tree() or not t.is_alive():
+			_tower_views[t].crumble()
+			_tower_views.erase(t)
+	for t: Tower in grid.towers.values():
+		if not is_instance_valid(t) or not t.is_alive() or _tower_views.has(t):
+			continue
+		var tv := TowerView3D.new()
+		add_child(tv)
+		tv.setup(t)
+		_tower_views[t] = tv
+	for t in _tower_views:
+		_tower_views[t].follow(delta, _camera)
