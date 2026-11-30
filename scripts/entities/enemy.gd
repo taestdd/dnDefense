@@ -158,6 +158,7 @@ func _physics_process(delta: float) -> void:
 		if _path.is_empty():
 			steer(Vector2.ZERO)
 			return
+	_skip_passed_points()
 
 	var target_building := _pick_attack_target(cur)
 	if target_building:
@@ -175,7 +176,26 @@ func _physics_process(delta: float) -> void:
 		_index += 1
 	if _hit_stuck_log(to, delta):
 		return
-	steer(to.normalized() * minf(_speed(), to.length() / delta) if to.length() > 0.01 else Vector2.ZERO)
+	# 감속은 마지막 점에서만: 중간 점마다 감속하면 무리 속에서 밀 힘이 거의 안 나와 뭉쳐 멈춘다
+	var spd := _speed()
+	if _index >= _path.size() - 1:
+		spd = minf(spd, to.length() / delta)
+	steer(to.normalized() * spd if to.length() > 0.01 else Vector2.ZERO)
+
+
+## 무리에 밀려 경로점을 이미 지나쳤거나 몸이 닿을 만큼 가까우면 다음 점으로 넘어간다.
+## 정확히 4px 안에 들어가야만 넘어가면, 밀려서 지나친 적이 거꾸로 돌아가려 해서
+## 같은 점을 둘러싼 채 서로 밀며 멈춘다 (통나무가 부서진 직후처럼 뭉쳐 있을 때).
+func _skip_passed_points() -> void:
+	var arrive := maxf(ARRIVE_DIST, body_radius())
+	while _index < _path.size() - 1:
+		var p := _path[_index]
+		var seg := _path[_index + 1] - p
+		var d := position.distance_to(p)
+		if d < arrive or (d < OFF_PATH_DIST and (position - p).dot(seg) >= 0.0):
+			_index += 1
+		else:
+			break
 
 
 ## 가려는 쪽(to)을 통나무가 막고 있고 밀어도 안 움직이면 그 통나무를 때린다.
